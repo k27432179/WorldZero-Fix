@@ -3463,7 +3463,7 @@ Toggles = Library.Toggles
 SetGlobal("creating window")
 local Window = Library:CreateWindow({
     Title = "World Zero",
-    Footer = "大哥，阿成，揚，99，有米，八八八，哲，洛克，June，宸宸 版本號:V1.1.7 2026/11/29",
+    Footer = "大哥，阿成，揚，99，有米，八八八，哲，洛克，June，宸宸 版本號:V1.1.8 2026/11/29",
     Icon = 17210785932,
     NotifySide = "Right",
     AutoShow = false,
@@ -3473,12 +3473,19 @@ local Window = Library:CreateWindow({
 })
 Window:SetCornerRadius(20)
 
+-- WZF compact UI: cache only the visual page, retain each original module's controls.
+SV.WZFMergedUITabs = {}
+function SV.GetWZFMergedUITab(Key, Name, Icon)
+    local Existing = SV.WZFMergedUITabs[Key]
+    if Existing then return Existing end
+    local Page = Window:AddTab({Name = Name, Icon = Icon})
+    SV.WZFMergedUITabs[Key] = Page
+    return Page
+end
+
 if not SV.GeneralTab then -- for unloaded general tab
 SetGlobal("creating general tab")
-local GenTab = Window:AddTab({
-    Name = "主要",
-    Icon = "rbxassetid://9671045892"
-})
+local GenTab = SV.GetWZFMergedUITab("GeneralQuickMenus", "主要與快速選單", "rbxassetid://9671045892")
 if IsMainMenu or IsWorld then
     GenTab:UpdateWarningBox({
         Title = "提醒",
@@ -3629,14 +3636,11 @@ local EventTabIconTable = {
     [11] = "rbxassetid://81638085579862",
     [12] = "rbxassetid://8202463897"
 }
-local EventTab = Window:AddTab({
-    Name = "活動",
-    Icon = EventTabIconTable[os.date("*t").month]
-})
-local LeftTab = EventTab:AddLeftTabbox("Left Tabbox")
+local EventTab = SV.GetWZFMergedUITab("EventClass", "活動與職業", EventTabIconTable[os.date("*t").month])
+local LeftTab = EventTab:AddLeftTabbox("活動 Left")
     local FirstTab = LeftTab:AddTab("Boss 戰鬥")
     local SecondTab = LeftTab:AddTab("進階")
-local RightTab = EventTab:AddRightTabbox("Right Tabbox")
+local RightTab = EventTab:AddRightTabbox("活動 Right")
     local ThirdTab = RightTab:AddTab("轉盤")
     local FourthTab = RightTab:AddTab("通行證")
     local FifthTab = RightTab:AddTab("其他")
@@ -4089,13 +4093,10 @@ end -- for unloaded event tab
 
 if not SV.TradingTab then -- for unloaded trading tab
 SetGlobal("trading tab")
-local TradeTab = Window:AddTab({
-    Name = "交易",
-    Icon = "rbxassetid://9671046601"
-})
-local LeftTab = TradeTab:AddLeftTabbox("Left Tabbox")
+local TradeTab = SV.GetWZFMergedUITab("TradeShop", "交易與商店", "rbxassetid://9671046601")
+local LeftTab = TradeTab:AddLeftTabbox("交易 Left")
     local FirstTab = LeftTab:AddTab("玩家商店")
-local RightTab = TradeTab:AddRightTabbox("Right Tabbox")
+local RightTab = TradeTab:AddRightTabbox("交易 Right")
     local SecondTab = RightTab:AddTab("交易功能")
 
 FirstTab:AddToggle("PlacePlayerShopToggle", {
@@ -4260,14 +4261,11 @@ end -- for unloaded trading tab
 
 if not SV.ClassesTab then -- for unloaded classes tab
 SetGlobal("creating class tab")
-local ClassTab = Window:AddTab({
-    Name = "職業",
-    Icon = "rbxassetid://9671047048"
-})
-LeftTab = ClassTab:AddLeftTabbox("Left Tabbox")
-    FirstTab = LeftTab:AddTab("主要")
-RightTab = ClassTab:AddRightTabbox("Right Tabbox")
-    SecondTab = RightTab:AddTab("其他")
+local ClassTab = SV.GetWZFMergedUITab("EventClass", "活動與職業", "rbxassetid://9671047048")
+LeftTab = ClassTab:AddLeftTabbox("職業 Left")
+    FirstTab = LeftTab:AddTab("職業")
+RightTab = ClassTab:AddRightTabbox("職業 Right")
+    SecondTab = RightTab:AddTab("職業其他")
 
 CreateToggles({
     { "GeneralClassBuffToggle", Text = "職業增益", Tooltip = "提供雙持者與守護者的職業增益。", Tab = FirstTab },
@@ -4339,15 +4337,12 @@ end -- for unloaded classes tab
 
 if not SV.InventoryTab then -- for unloaded inventory tab
 SetGlobal("creating inventory tab")
-local InventoryTab = Window:AddTab({
-    Name = "背包存貨",
-    Icon = "rbxassetid://9671046778"
-})
-local LeftTab = InventoryTab:AddLeftTabbox("Left Tabbox")
+local InventoryTab = SV.GetWZFMergedUITab("InventoryDungeon", "背包與地下城", "rbxassetid://9671046778")
+local LeftTab = InventoryTab:AddLeftTabbox("背包 Left")
     local FirstTab = LeftTab:AddTab("背包")
-    local SecondTab = LeftTab:AddTab("設定")
+    local SecondTab = LeftTab:AddTab("背包設定")
     local ThirdTab = LeftTab:AddTab("裝備")
-local RightTab = InventoryTab:AddRightTabbox("Right Tabbox")
+local RightTab = InventoryTab:AddRightTabbox("背包 Right")
     local FourthTab = RightTab:AddTab("外觀")
     local FifthTab = RightTab:AddTab("特殊色碼")
 
@@ -4678,14 +4673,11 @@ end -- for unloaded inventory tab
 SetGlobal("creating dungeon tab")
 
 if not SV.DungeonsTab then -- for unloaded classes tab
-local DungeonTab = Window:AddTab({
-    Name = "地下城",
-    Icon = "rbxassetid://18739736091"
-})
-local LeftTab = DungeonTab:AddLeftTabbox("Left Tabbox")
-    local FirstTab = LeftTab:AddTab("主要")
-    local SecondTab = LeftTab:AddTab("設定")
-local RightTab = DungeonTab:AddRightTabbox("Right Tabbox")
+local DungeonTab = SV.GetWZFMergedUITab("InventoryDungeon", "背包與地下城", "rbxassetid://18739736091")
+local LeftTab = DungeonTab:AddLeftTabbox("地下城 Left")
+    local FirstTab = LeftTab:AddTab("地下城")
+    local SecondTab = LeftTab:AddTab("副本設定")
+local RightTab = DungeonTab:AddRightTabbox("地下城 Right")
     local ThirdTab = RightTab:AddTab("進階\n（夢魘挑戰）")
 
 local function ToggleNightmare(ChangedValue, FunctionValue)
@@ -5028,17 +5020,14 @@ end -- for unloaded guild tab
 
 if not SV.ShopsTab then -- for unloaded shops tab
 SetGlobal("creating shop tab")
-local ShopTab = Window:AddTab({
-    Name = "商店",
-    Icon = "rbxassetid://12281229733"
-})
-local LeftTab = ShopTab:AddLeftTabbox("Left Tabbox")
+local ShopTab = SV.GetWZFMergedUITab("TradeShop", "交易與商店", "rbxassetid://12281229733")
+local LeftTab = ShopTab:AddLeftTabbox("商店 Left")
     local FirstTab = LeftTab:AddTab("寵物蛋")
     local SecondTab = LeftTab:AddTab("夢魘")
     local ThirdTab = LeftTab:AddTab("PVP")
-local RightTab = ShopTab:AddRightTabbox("Left Tabbox")
-    local FourthTab = RightTab:AddTab("公會")
-    local FifthTab = RightTab:AddTab("活動")
+local RightTab = ShopTab:AddRightTabbox("商店 Right")
+    local FourthTab = RightTab:AddTab("公會商店")
+    local FifthTab = RightTab:AddTab("活動商店")
 
 local BuyEggList = {
     { InternalName = "StarEgg", VisualName = "Star egg", CoinPrice = 2000, CurrencyType = "Gold" },
@@ -5157,14 +5146,11 @@ end -- for unloaded shops tab
 
 if not SV.QuickMenusTab then -- for unloaded quick menus tab
 SetGlobal("creating quick menu tab")
-local OpenMenuTab = Window:AddTab({
-    Name = "快速選單",
-    Icon = "rbxassetid://13534579488"
-})
-local LeftTab = OpenMenuTab:AddLeftTabbox("Left Tabbox")
-    local FirstTab = LeftTab:AddTab("主要")
-local RightTab = OpenMenuTab:AddRightTabbox("Left Tabbox")
-    local SecondTab = RightTab:AddTab("其他")
+local OpenMenuTab = SV.GetWZFMergedUITab("GeneralQuickMenus", "主要與快速選單", "rbxassetid://9671045892")
+local LeftTab = OpenMenuTab:AddLeftTabbox("快速選單 Left")
+    local FirstTab = LeftTab:AddTab("快速選單")
+local RightTab = OpenMenuTab:AddRightTabbox("快速選單 Right")
+    local SecondTab = RightTab:AddTab("其他快捷")
 
 CreateToggles({
     { Button = true, Text = "傳送選單（舊版）", Tab = FirstTab, AttachedFunction = OpenMenu, FunctionValue = "HubTeleport" },
@@ -5300,15 +5286,150 @@ FourthTab:AddSlider("FPSSlider", {
 })
 end -- for unloaded miscellaneous
 
+-- WZF Compact UI v1.3: local control-panel appearance only.
+do
+    local ProTab = Window:AddTab({
+        Name = "WZF PRO",
+        Icon = "rbxassetid://4801326994"
+    })
+    local Left = ProTab:AddLeftTabbox("WZF PRO Left")
+    local Custom = Left:AddTab("自訂配色")
+    local Right = ProTab:AddRightTabbox("WZF PRO Right")
+    local PresetsTab = Right:AddTab("預設主題")
+    local Scheme = type(Library.Scheme) == "table" and Library.Scheme or Library
+    local Fields = {
+        {Key="BackgroundColor", Id="WZFUIBackground", Label="介面底色", Fallback="101014"},
+        {Key="MainColor", Id="WZFUIMain", Label="區塊底色", Fallback="1D1828"},
+        {Key="OutlineColor", Id="WZFUIOutline", Label="框線顏色", Fallback="44365C"},
+        {Key="FontColor", Id="WZFUIFont", Label="字體顏色", Fallback="EAE4F5"},
+        {Key="AccentColor", Id="WZFUIAccent", Label="開關／選取主色", Fallback="9B72E8"},
+    }
+    local Original = {}
+    local Status = Custom:AddLabel("主題：原始配色", true)
+    local StoragePath = "JDRS/WZF_UI_Theme.json"
+    local function Hex(Color)
+        return string.format("%02X%02X%02X", math.round(Color.R*255), math.round(Color.G*255), math.round(Color.B*255))
+    end
+    local function Parse(Value)
+        local Clean = tostring(Value or ""):gsub("%s", ""):gsub("^#", "")
+        if #Clean ~= 6 or not Clean:match("^%x+$") then return nil end
+        return Color3.fromHex(Clean)
+    end
+    for _, Field in ipairs(Fields) do
+        local Color = Scheme[Field.Key]
+        if typeof(Color) == "Color3" then Original[Field.Key] = Color end
+        Custom:AddInput(Field.Id, {
+            Text = Field.Label .. " HEX",
+            Default = Original[Field.Key] and Hex(Original[Field.Key]) or Field.Fallback,
+            Placeholder = Field.Fallback,
+        })
+    end
+    local function Apply(Values, Name)
+        if type(Library.UpdateColorsUsingRegistry) ~= "function" then
+            Status:SetText("目前介面版本不支援主題更新"); return false
+        end
+        local Previous = {}
+        for _, Field in ipairs(Fields) do
+            local Key = Field.Key
+            if not Original[Key] or typeof(Values[Key]) ~= "Color3" then
+                Status:SetText("無法調整：" .. Field.Label); return false
+            end
+            Previous[Key] = Scheme[Key]
+        end
+        local Ok, Err = pcall(function()
+            for _, Field in ipairs(Fields) do Scheme[Field.Key] = Values[Field.Key] end
+            Library:UpdateColorsUsingRegistry()
+        end)
+        if not Ok then
+            for Key, Color in pairs(Previous) do Scheme[Key] = Color end
+            pcall(function() Library:UpdateColorsUsingRegistry() end)
+            Status:SetText("套用失敗，已嘗試還原")
+            warn("[WZF UI]", Err)
+            return false
+        end
+        for _, Field in ipairs(Fields) do
+            local Input = Options[Field.Id]
+            if Input and type(Input.SetValue) == "function" then
+                pcall(function() Input:SetValue(Hex(Values[Field.Key])) end)
+            end
+        end
+        Status:SetText("主題：" .. Name)
+        return true
+    end
+    local function ReadInputs()
+        local Values = {}
+        for _, Field in ipairs(Fields) do
+            local Input = Options[Field.Id]
+            local Color = Parse(Input and Input.Value)
+            if not Color then Status:SetText("色碼無效：" .. Field.Label); return nil end
+            Values[Field.Key] = Color
+        end
+        return Values
+    end
+    Custom:AddButton({Text="套用自訂配色", Func=function()
+        local Values = ReadInputs()
+        if Values then Apply(Values, "自訂配色") end
+    end})
+    Custom:AddButton({Text="恢復原始配色", Func=function() Apply(Original, "原始配色") end})
+    Custom:AddLabel("六位 HEX 色碼，可含 #；僅調整腳本控制面板。", true)
+    local Presets = {
+        {"極簡黑粉", "101010", "191919", "493638", "F5E9E7", "F3BAAC"},
+        {"質感黑金", "100F0D", "211C14", "5E4E2A", "F5E8CC", "D4AF37"},
+        {"科技黑紫", "101014", "1D1828", "44365C", "EAE4F5", "9B72E8"},
+        {"冰藍", "0C1420", "142338", "31516C", "E4F5FF", "65C9FF"},
+        {"翡翠", "0D1714", "162820", "30594A", "E5FFF5", "49D6A1"},
+        {"純黑白灰", "101010", "202020", "505050", "F0F0F0", "BDBDBD"},
+    }
+    for _, Preset in ipairs(Presets) do
+        local Name, Values = Preset[1], {}
+        for I, Field in ipairs(Fields) do Values[Field.Key] = Color3.fromHex(Preset[I+1]) end
+        PresetsTab:AddButton({Text=Name, Func=function() Apply(Values, Name) end})
+    end
+    local SaveStatus = PresetsTab:AddLabel("主題可獨立儲存，下次載入自動套用。", true)
+    local function LoadSaved(Silent)
+        if type(isfile) ~= "function" or type(readfile) ~= "function" then
+            if not Silent then SaveStatus:SetText("目前環境不支援讀取檔案") end
+            return
+        end
+        local Ok, Result = pcall(function()
+            if not isfile(StoragePath) then return nil end
+            local Data = HttpService:JSONDecode(readfile(StoragePath))
+            local Values = {}
+            for _, Field in ipairs(Fields) do
+                local Color = Parse(Data[Field.Key])
+                assert(Color, "invalid saved color")
+                Values[Field.Key] = Color
+            end
+            return Values
+        end)
+        if Ok and Result then
+            if Apply(Result, "已儲存主題") then SaveStatus:SetText("已讀取儲存的配色") end
+        elseif not Ok then
+            SaveStatus:SetText("儲存主題無法讀取；保留目前配色")
+        elseif not Silent then
+            SaveStatus:SetText("尚未儲存主題")
+        end
+    end
+    PresetsTab:AddButton({Text="儲存目前主題", Func=function()
+        if type(writefile) ~= "function" then SaveStatus:SetText("目前環境不支援儲存"); return end
+        local Ok, Err = pcall(function()
+            local Data = {}
+            for _, Field in ipairs(Fields) do Data[Field.Key] = Hex(Scheme[Field.Key]) end
+            writefile(StoragePath, HttpService:JSONEncode(Data))
+        end)
+        SaveStatus:SetText(Ok and "已儲存目前套用的主題" or "儲存失敗")
+        if not Ok then warn("[WZF UI]", Err) end
+    end})
+    PresetsTab:AddButton({Text="讀取已儲存主題", Func=function() LoadSaved(false) end})
+    LoadSaved(true)
+end
+
 if not SV.DiscordTab then -- for unloaded discord tab
-local DiscTab = Window:AddTab({
-    Name = "Discord 社群",
-    Icon = "rbxasset://textures/ui/LuaApp/ExternalSite/discord@3x.png"
-})
-local LeftTab = DiscTab:AddLeftTabbox("Left Tabbox")
-    local FirstTab = LeftTab:AddTab("主要")
-    local SecondTab = LeftTab:AddTab("設定")
-local RightTab = DiscTab:AddRightTabbox("Right Tabbox")
+local DiscTab = SV.GetWZFMergedUITab("DiscordConfig", "Discord 與設定", "rbxasset://textures/ui/LuaApp/ExternalSite/discord@3x.png")
+local LeftTab = DiscTab:AddLeftTabbox("Discord Left")
+    local FirstTab = LeftTab:AddTab("Discord 通知")
+    local SecondTab = LeftTab:AddTab("通知設定")
+local RightTab = DiscTab:AddRightTabbox("Discord Right")
     local ThirdTab = RightTab:AddTab("加入 Discord")
 
 FirstTab:AddInput("WebhookLinkInput", {
@@ -5389,12 +5510,9 @@ end -- for unloaded discord tab
 
 if not SV.ConfigurationTab then -- for unloaded config tab
 SetGlobal("creating config tab")
-ConfigTab = Window:AddTab({
-    Name = "設定",
-    Icon = "rbxassetid://9671045892"
-})
-local LeftTab = ConfigTab:AddLeftTabbox("Left Tabbox")
-    local FirstTab = LeftTab:AddTab("主要")
+ConfigTab = SV.GetWZFMergedUITab("DiscordConfig", "Discord 與設定", "rbxassetid://9671045892")
+local LeftTab = ConfigTab:AddLeftTabbox("設定 Left")
+    local FirstTab = LeftTab:AddTab("系統設定")
     local SecondTab = LeftTab:AddTab("除錯")
 
 CreateToggles({
@@ -5423,8 +5541,8 @@ FirstTab:AddDropdown("UnloadTabDropdown", {
     Default = "",
     MaxVisibleDropdownItems = 5,
     Searchable = true,
-    Tooltip = "選取的分頁及其功能，下次執行時將不會載入；取消選取後，下次才會重新載入。\n<font color=\'#ff3333\'>注意：被排除的分頁將<u>完全不載入</u>。若設定檔原本包含這些分頁，之後儲存其他設定時，可能無法保留它們的設定內容。</font>",
-    Text = "下次不載入的分頁",
+    Tooltip = "選取的原有功能分類，下次執行時將不會載入；合併頁內的兩個分類仍可各自停用。取消選取後，下次才會重新載入。\n<font color=\'#ff3333\'>注意：被排除的分頁將<u>完全不載入</u>。若設定檔原本包含這些分頁，之後儲存其他設定時，可能無法保留它們的設定內容。</font>",
+    Text = "下次不載入的功能分類",
     Callback = function(ChangedValue)
         if ChangedValue then
             local LastChanged = time()+2
@@ -8527,7 +8645,7 @@ end)
 SetGlobal("loading configs")
 SaveManager:SetLibrary(Library)
 SaveManager:IgnoreThemeSettings()
-SaveManager:SetIgnoreIndexes({ "MenuKeybind" })
+SaveManager:SetIgnoreIndexes({ "MenuKeybind", "WZFUIBackground", "WZFUIMain", "WZFUIOutline", "WZFUIFont", "WZFUIAccent" })
 SaveManager:SetFolder("JDRS/saved_configs")
 SaveManager:BuildConfigSection(ConfigTab)
 -- B3-test: config parsers may run after LoadAutoloadConfig returns.
