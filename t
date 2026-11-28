@@ -2975,7 +2975,7 @@ function HexRetention.Patterns()
 end
 
 -- Count only selected items. Unselected items never consume their retention quota.
-function HexRetention.Plan(Records, Limited)
+function HexRetention.Plan(Records, Limit)
     table.sort(Records, function(A, B)
         local RankA = A.Protected and 1 or (not A.Selected and 2 or 3)
         local RankB = B.Protected and 1 or (not B.Selected and 2 or 3)
@@ -2988,7 +2988,7 @@ function HexRetention.Plan(Records, Limited)
         local Keep = Record.Protected or not Record.Selected
         if Record.Special and Record.Selected then
             Counts[Record.Hex] = (Counts[Record.Hex] or 0) + 1
-            Keep = Keep or not Limited or Counts[Record.Hex] <= 10
+            Keep = Keep or not Limit or Counts[Record.Hex] <= Limit
             if Keep then KeptSpecial = KeptSpecial + 1 end
         end
         if Record.Selected and Record.Protected then ProtectedSelected = ProtectedSelected + 1 end
@@ -3009,7 +3009,7 @@ function HexRetention.Plan(Records, Limited)
         end
     end
     for Hex, Total in pairs(SelectedByHex) do
-        local Minimum = Limited and math.min(10, Total) or Total
+        local Minimum = Limit and math.min(Limit, Total) or Total
         if (RemainingByHex[Hex] or 0) < Minimum then
             error("retention invariant failed")
         end
@@ -3084,9 +3084,12 @@ function HexRetention.Run(Method, SelectedItems, PreviewOnly)
                 Special = Special, Protected = Protected, Selected = Allowed[Item.uuid] == Name})
         end
     end
-    local Limited = Toggles.KeepTenPerSpecialHex and Toggles.KeepTenPerSpecialHex.Value == true
-    local Plan, SpecialExcess, Ordinary, KeptSpecial, ProtectedSelected = HexRetention.Plan(Records, Limited)
-    local Mode = Limited and "每色保留10件" or "特殊色全部保留"
+    local KeepTen = Toggles.KeepTenPerSpecialHex and Toggles.KeepTenPerSpecialHex.Value == true
+    local KeepFive = Toggles.KeepFivePerSpecialHex and Toggles.KeepFivePerSpecialHex.Value == true
+    local KeepThree = Toggles.KeepThreePerSpecialHex and Toggles.KeepThreePerSpecialHex.Value == true
+    local Limit = KeepTen and 10 or (KeepFive and 5 or (KeepThree and 3 or nil))
+    local Plan, SpecialExcess, Ordinary, KeptSpecial, ProtectedSelected = HexRetention.Plan(Records, Limit)
+    local Mode = Limit and ("每色保留" .. Limit .. "件") or "特殊色全部保留"
     if PreviewOnly then
         local Planned, Stats = {}, {}
         for _, Item in ipairs(Plan) do Planned[Item.UUID] = true end
@@ -3104,16 +3107,16 @@ function HexRetention.Run(Method, SelectedItems, PreviewOnly)
                 Row.Other = Row.Other + 1
             end
         end
-        warn("[WZF][KEEP10] 預覽版本 selected-v3；模式:", Mode)
+        warn("[WZF][HEX-RETENTION] 預覽版本 selected-v3；模式:", Mode)
         local Colors = {}
         for Color, Row in pairs(Stats) do
             if Row.Selected > 0 then table.insert(Colors, Color) end
         end
         table.sort(Colors)
         for Index, Color in ipairs(Colors) do
-            if Index > 50 then warn("[WZF][KEEP10] 其餘色碼省略；本次未實際處理。"); break end
+            if Index > 50 then warn("[WZF][HEX-RETENTION] 其餘色碼省略；本次未實際處理。"); break end
             local Row = Stats[Color]
-            warn("[WZF][KEEP10] 色碼:", Color, "辨識為特殊色:", Row.Special,
+            warn("[WZF][HEX-RETENTION] 色碼:", Color, "辨識為特殊色:", Row.Special,
                 "選取件數:", Row.Selected, "選取中預計保留:", Row.Keep,
                 "選取中預計處理:", Row.Remove, "其他同色件數:", Row.Other)
         end
@@ -3460,7 +3463,7 @@ Toggles = Library.Toggles
 SetGlobal("creating window")
 local Window = Library:CreateWindow({
     Title = "World Zero",
-    Footer = "大哥，阿成，揚，99，有米，八八八，哲，洛克，June，宸宸 版本號:V1.1.6 2026/11/14",
+    Footer = "大哥，阿成，揚，99，有米，八八八，哲，洛克，June，宸宸 版本號:V1.1.7 2026/11/29",
     Icon = 17210785932,
     NotifySide = "Right",
     AutoShow = false,
@@ -4616,9 +4619,19 @@ FifthTab:AddLabel("<font color='#FF3333'>請使用逗號分隔每個色碼</font
 FifthTab:AddToggle("KeepTenPerSpecialHex", {
     Text = "選取物品中：每個特殊色碼保留 10 件",
     Default = false,
-    Tooltip = "關閉：特殊色全部保留。開啟：只在你選取的物品中，每色各留10件；未選取物品不占名額。開關本身不會處理物品。"
+    Tooltip = "開啟時，選取物品中每個特殊色碼至少保留 10 件。同時開啟多個設定時，以保留件數最多的設定為準。"
 })
-FifthTab:AddLabel("關閉＝特殊色全部保留。\n開啟＝選取物品中，每色至少留10件。\n不足10件全留；未選取物品不占名額。\n上鎖、收藏不處理，可能保留超過10件。\n\n例如：同色25件，留10件、處理15件。\n同色只有8件，就8件全部保留。\n每種完整色碼分開算，不是全部合計10件。\n不同外觀若同色，在選取範圍內一起算。\n\n先到「外觀」掃描並選取物品。\n再按下方「預覽」確認處理數量。\n確認後，才回「外觀」按回收或出售。\n只切換開關，不會自動處理物品。\n\n內建特殊色與輸入的保留色碼都適用。\n一般色／無色仍會依原規則列入處理。\n\n1. 切記：建議一次只選一種服裝／皮膚回收。\n2. 同時選多種服裝／皮膚時，\n相同特殊色碼合計只保留10件，\n不是每種服裝／皮膚各保留10件。\n3. 回收完務必回到「外觀」按「清除選取」。", true)
+FifthTab:AddToggle("KeepFivePerSpecialHex", {
+    Text = "選取物品中：每個特殊色碼保留 5 件",
+    Default = false,
+    Tooltip = "開啟時，選取物品中每個特殊色碼至少保留 5 件。請關閉保留 10 件的開關，讓此設定生效。"
+})
+FifthTab:AddToggle("KeepThreePerSpecialHex", {
+    Text = "選取物品中：每個特殊色碼保留 3 件",
+    Default = false,
+    Tooltip = "開啟時，選取物品中每個特殊色碼至少保留 3 件。請關閉保留 5 件及 10 件的開關，讓此設定生效。"
+})
+FifthTab:AddLabel("所有開關都關閉時，特殊色全部保留。同時開啟多個設定時，依最高件數計算。\n每種完整色碼各自計算。不同外觀若同色，在選取範圍內合計；未選取物品不占名額。\n不足設定件數時全留；上鎖、收藏或已裝備的物品受保護，因此可能保留更多。\n\n先到「外觀」掃描並選取物品，再用下方按鈕預覽。確認後，回「外觀」按回收或出售。\n切換開關本身不會處理物品。內建特殊色與自訂保留色碼都適用。一般色／無色依原規則處理。\n回收後可到「外觀」按「清除選取」。", true)
 FifthTab:AddButton({
     Text = "預覽處理數量（不回收）",
     Func = function()
