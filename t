@@ -10,7 +10,7 @@ if _G.ScriptRunning then
     return
 end
 _G.ScriptRunning = true -- prevent script from being loaded twice
-print("[WZF] E1-H2h-original-orbit-10s startup:", game.PlaceId, "job:", game.JobId)
+print("[WZF] NorthPole V5 MOUNT startup:", game.PlaceId, "job:", game.JobId)
 -- Read-only startup watchdog: leaves gameplay and settings unchanged.
 task.delay(15, function()
     if _G.ScriptRunning and _G.ScriptStep ~= "end" then
@@ -505,13 +505,10 @@ do
 end
 
 SetGlobal("setting up auto execute")
-if EF.Queue then
-    local FileName = "JDRS/AutoExecute"
-    if isfile(FileName) then
-        EF.Queue([[loadstring(game:HttpGet("https://raw.githubusercontent.com/k27432179/WorldZero-Fix/wzf-test/t"))()]])
-        SV.AlreadyQueued = true
-    end
-end
+-- V3 local-test safeguard: do not queue the remote GitHub script on teleport.
+-- Otherwise a local test can silently revert to the remote version.
+SV.AlreadyQueued = false
+warn("[WZF][V3] Remote auto-execute queue disabled for this local test")
 
 SetGlobal("identify bad executor")
 if (EF.ExecutorName == "Xeno" or EF.ExecutorName == "Solara" or EF.ExecutorName == "Velocity") then
@@ -2629,6 +2626,31 @@ local function DisconnectVariable(Connection)
     end
 end
 
+-- North Pole V5: passive mount detection and approach target.
+-- Only active in Klaus Arena, and only after the reindeer model appears.
+local function WZFIsMounted()
+    local root = PlayerRoot
+    local joint = root and root:FindFirstChild("Mount")
+    return joint ~= nil and joint:IsA("Motor6D") and joint.Enabled
+end
+
+local function WZFReindeerTarget()
+    if tostring(game.PlaceId) ~= "4526768588" or not SV.Autofarm then return nil end
+    if WZFIsMounted() then return nil end
+    local mount = Workspace:FindFirstChild("SleighReindeerMount", true)
+    if not mount then return nil end
+    if mount:IsA("BasePart") then return mount.Position end
+    if mount:IsA("Model") then
+        local mountRoot = mount:FindFirstChild("MountRoot", true)
+            or mount:FindFirstChild("HumanoidRootPart", true)
+            or mount.PrimaryPart
+        if mountRoot and mountRoot:IsA("BasePart") then return mountRoot.Position end
+        local ok, pivot = pcall(function() return mount:GetPivot() end)
+        if ok then return pivot.Position end
+    end
+    return nil
+end
+
 SetGlobal("teleport stand part")
 local function TeleportStandPart()
     if not CombatCharacterReady() or not StandPartHeight then return end
@@ -3399,21 +3421,26 @@ local function GetLeaderboardScore(Leaderboard, TotalLabel, DailyLabel, TotalAll
     end
 
     local GetScore = Remotes:WaitForChild("LeaderboardHookup_GetScore", math.huge)
-    LeaderboardData = GetScore:InvokeServer(SelectedLeaderboard, 1)
-    if not LeaderboardData then
-        LeaderboardData = GetScore:InvokeServer(SelectedLeaderboard, 5)
+    local LeaderboardData
+    for _, Page in ipairs({1, 5}) do
+        local Ok, Data = pcall(function()
+            return GetScore:InvokeServer(SelectedLeaderboard, Page)
+        end)
+        if Ok and type(Data) == "table" then
+            LeaderboardData = Data
+            break
+        end
+        warn("[WZF][V3][SCORE] unavailable:", SelectedLeaderboard, Page, tostring(Data))
     end
-
     if not LeaderboardData then
-        TotalLabel:SetText("Total: NO DATA")
-        DailyLabel:SetText("Daily: NO DATA")
-        return
+        if TotalLabel then TotalLabel:SetText("Total: NO DATA") end
+        if DailyLabel then DailyLabel:SetText("Daily: NO DATA") end
+        return false
     end
-    local TotalScore = tonumber(LeaderboardData[1])
-    local DailyScore = tonumber(LeaderboardData[2])
-
-    TotalLabel:SetText("Total: " ..FormatNumber(TotalScore))
-    DailyLabel:SetText("Daily: " ..FormatNumber(DailyScore))
+    local TotalScore = tonumber(LeaderboardData[1]) or 0
+    local DailyScore = tonumber(LeaderboardData[2]) or 0
+    if TotalLabel then TotalLabel:SetText("Total: " ..FormatNumber(TotalScore)) end
+    if DailyLabel then DailyLabel:SetText("Daily: " ..FormatNumber(DailyScore)) end
 
     if (TotalAllowed and TotalScore and TotalScore >= TotalAllowed) or (DailyAllowed and DailyScore and DailyScore >= DailyAllowed) then
         Library:Notify("Limit reached, if you update the limit please restart the dungeon to continue.")
@@ -3463,7 +3490,7 @@ Toggles = Library.Toggles
 SetGlobal("creating window")
 local Window = Library:CreateWindow({
     Title = "World Zero",
-    Footer = "大哥，阿成，揚，99，有米，八八八，哲，洛克，June，宸宸 版本號:V1.1.9 2026/12/11",
+    Footer = "大哥，阿成，揚，99，有米，八八八，哲，洛克，June，宸宸 版本號:V1.2.0 2026/12/20",
     Icon = 17210785932,
     NotifySide = "Right",
     AutoShow = false,
@@ -5979,6 +6006,29 @@ if IsDungeon then
                     end
                     local Root, Mob = PlayerRoot, TeleportMob
                     Root.CanCollide = false
+                    local ReindeerPosition = WZFReindeerTarget()
+                    if ReindeerPosition then
+                        -- Suspend mob following while approaching the mount trigger.
+                        Perf.CancelTween()
+                        LastCollider, LastGoal = nil, nil
+                        local distance = (Root.Position - ReindeerPosition).Magnitude
+                        SV.WZFMountState = "approaching"
+                        if distance > 5 then
+                            local humanoid = PlayerCharacter and PlayerCharacter:FindFirstChildOfClass("Humanoid")
+                            if humanoid then humanoid:MoveTo(ReindeerPosition) end
+                        else
+                            SV.WZFMountState = "waiting-trigger"
+                        end
+                        task.wait(.15)
+                        continue
+                    elseif WZFIsMounted() then
+                        SV.WZFMountState = "mounted"
+                        Perf.CancelTween()
+                        task.wait(.15)
+                        continue
+                    else
+                        SV.WZFMountState = "idle"
+                    end
                     local Collider = Mob and Mob.Parent and Mob:FindFirstChild("Collider")
                     if Collider and Collider:IsA("BasePart") then
                         Root.AssemblyLinearVelocity = Vector3.zero
@@ -8168,13 +8218,19 @@ if IsDungeon then
             ["56"] = {
                 { "BackTeleporter" }, { "Teleporter", AutoTouch = true }, { "BossDoorTrigger" }, { "MinibossExit" }
             },
-            ["22"] = {} -- fallen throne
+            ["22"] = {}, -- fallen throne
+            ["17"] = {} -- North Pole / Klaus arena: experimental generic handling only; reindeer and gift mechanics NOT implemented
         }
 
         local CurrentDungeon = FindDungeonParts[tostring(ISV.CurrentDungeonID)]
         if not CurrentDungeon then
-            SaveErrorToFile("DUNGEON UNSUPPORTED", "an update to the script is required for this dungeon to work", "if this is a new dungeon please wait until I can update the script")
-            return
+            if tostring(game.PlaceId) == "4526768588" or tostring(ISV.CurrentDungeonID) == "17" then
+                warn("[WZF][V4] North Pole: unsupported-dungeon popup suppressed; special mechanics remain unsupported")
+                CurrentDungeon = {} -- only suppress modal; do not claim mechanics are supported
+            else
+                SaveErrorToFile("DUNGEON UNSUPPORTED", "an update to the script is required for this dungeon to work", "if this is a new dungeon please wait until I can update the script")
+                return
+            end
         end
 
         for Index, Parts in CurrentDungeon do
@@ -8521,7 +8577,7 @@ task.spawn(function()
             "tempStop", tostring(TempStop), "hold", tostring(HoldForRealTime), "event", tostring(EventOverride),
             "canTarget", tostring(CanTarget), "cachedMobs", Count, "folderMobs", Mobs and #Mobs:GetChildren() or -1,
             "target", tostring(TeleportMob), "mission", tostring(ISV and ISV.MissionId),
-            "transition", tostring(SV.TransitionPending))
+            "transition", tostring(SV.TransitionPending), "mountState", tostring(SV.WZFMountState))
     end
 end)
 SetGlobal("loading configs")
@@ -8571,7 +8627,7 @@ print("[WZF] Legacy Obsidian input handler skipped")
 SetGlobal("leaderboard info set up")
 if IsWorld or IsDungeon then
     task.spawn(function()
-        local Success, Result = pcall(function()
+        local Success, Result = xpcall(function()
             local GetScore = Remotes:WaitForChild("LeaderboardHookup_GetScore", math.huge)
             if not SV.DungeonsTab then
                 if GetLeaderboardScore("C_NP1", SV.TotalNightmareLabel, SV.DailyNightmareLabel, SV.StopAfterTotalNightmare, SV.StopAfterDailyNightmare) then
@@ -8584,11 +8640,21 @@ if IsWorld or IsDungeon then
                 end
             end -- for unloaded dungeons tan
             if not SV.GuildTab then
-                local TotalPointData = GetScore:InvokeServer("G_POINTS22", 1)
-                local DailyPointData = Remotes:WaitForChild("Profile_GetOwnCollectionValue", math.huge):InvokeServer("GuildPointsEarnedToday")
-                local GuildPointTotal = TotalPointData[1]
+                local GuildOk, TotalPointData = pcall(function()
+                    return GetScore:InvokeServer("G_POINTS22", 1)
+                end)
+                if not GuildOk then warn("[WZF][V3][GUILD] score request failed:", tostring(TotalPointData)) end
+                local DailyOk, DailyPointData = pcall(function()
+                    return Remotes:WaitForChild("Profile_GetOwnCollectionValue", math.huge):InvokeServer("GuildPointsEarnedToday")
+                end)
+                if not DailyOk then warn("[WZF][V3][GUILD] daily request failed:", tostring(DailyPointData)) end
+                -- WZF North Pole V1: leaderboard may return nil in event dungeons.
+                local GuildPointTotal = (type(TotalPointData) == "table" and tonumber(TotalPointData[1])) or 0
+                if type(TotalPointData) ~= "table" then
+                    warn("[WZF][GUILD] Score unavailable; using display fallback 0")
+                end
                 local GuildPointTotalLimit = tonumber(SV.StopAfterTotalPoints)
-                local GuildPointDaily = DailyPointData
+                local GuildPointDaily = tonumber(DailyPointData) or 0
                 local GuildPointDailyLimit = tonumber(SV.StopAfterDailyPoints)
                 SV.TotalGuildPointLabel:SetText("Total Guild Points: " ..FormatNumber(GuildPointTotal))
                 SV.DailyGuildPointLabel:SetText("Daily Guild Points: " ..FormatNumber(GuildPointDaily))
@@ -8601,9 +8667,11 @@ if IsWorld or IsDungeon then
                     end
                 end
             end -- for unloaded guild tab
+        end, function(Err)
+            return debug.traceback("[WZF][V3][LEADERBOARD] " .. tostring(Err), 2)
         end)
         if not Success then
-            print(Result)
+            warn(Result)
         end
     end)
 end
@@ -8621,3 +8689,128 @@ elseif IsEventDungeon then
 end
 
 SetGlobal("end")
+
+-- WZF North Pole V6.2: counter UI diagnostic + experimental click.
+-- V5 combat/mount logic above remains unchanged.
+do
+    local RS = game:GetService("RunService")
+    local PG = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+    local thresholdRatio = 136 / 135.72 -- V6.1 trigger normalized to reference ring
+    local previous = {}
+    local stableFrames = {}
+    local reference = nil
+    local fired = false
+    local lastClick = 0
+    local lastLog = 0
+    local lastCircle = nil
+    local lastVisible = false
+    local elapsed = 0
+    local function visible(o)
+        while o and o ~= PG do
+            if o:IsA("GuiObject") and not o.Visible then return false end
+            if o:IsA("ScreenGui") and not o.Enabled then return false end
+            o = o.Parent
+        end
+        return true
+    end
+    local function click(pos)
+        local x, y = math.floor(pos.X+.5), math.floor(pos.Y+.5)
+        local attempts = {
+            function()
+                local v = game:GetService("VirtualInputManager")
+                v:SendMouseMoveEvent(x,y,game)
+                v:SendMouseButtonEvent(x,y,0,true,game,0)
+                task.wait(.035)
+                v:SendMouseButtonEvent(x,y,0,false,game,0)
+            end,
+            function()
+                assert(type(mousemoveabs)=="function" and type(mouse1press)=="function" and type(mouse1release)=="function", "executor mouse API unavailable")
+                mousemoveabs(x,y)
+                mouse1press()
+                task.wait(.035)
+                mouse1release()
+            end,
+        }
+        for i, fn in ipairs(attempts) do
+            local ok, err = pcall(fn)
+            if ok then return true, "method "..i end
+            warn("[WZF][V6.2] input method",i,"failed:",tostring(err))
+        end
+        return false, "no supported input method"
+    end
+    RS.Heartbeat:Connect(function(dt)
+        if KillSwitch or ScriptUnloaded then return end
+        elapsed += dt
+        if elapsed < .025 then return end
+        elapsed = 0
+        local gui = PG:FindFirstChild("KlausFinaleSkillCheck")
+        local frame = gui and gui:FindFirstChild("Frame")
+        local active = gui and frame and visible(gui) and visible(frame)
+        if not active then
+            if lastVisible then print("[WZF][V6.2] counter hidden") end
+            lastVisible, fired, lastCircle = false, false, nil
+            table.clear(previous)
+            table.clear(stableFrames)
+            reference = nil
+            return
+        end
+        if not lastVisible then print("[WZF][V6.2] counter visible") end
+        lastVisible = true
+        local shrinking, biggestDrop = nil, 0
+        local count = 0
+        local stableCandidates = {}
+        for _, obj in ipairs(frame:GetDescendants()) do
+            if obj:IsA("ImageLabel") and visible(obj) and obj.AbsoluteSize.X > 12 then
+                count += 1
+                local size = obj.AbsoluteSize.X
+                local old = previous[obj]
+                if old and old - size > biggestDrop and old - size < 60 then
+                    shrinking, biggestDrop = obj, old - size
+                end
+                if old and math.abs(old - size) < math.max(0.35, size * 0.004) then
+                    stableFrames[obj] = math.min((stableFrames[obj] or 0) + 1, 100)
+                else
+                    stableFrames[obj] = 0
+                end
+                if stableFrames[obj] >= 4 then
+                    table.insert(stableCandidates, obj)
+                end
+                previous[obj] = size
+            end
+        end
+        if shrinking then lastCircle = shrinking end
+        local circle = lastCircle
+        -- Prefer the smallest persistent non-animated reference ring.
+        -- This tracks window/UI scaling without assuming the original pixel size.
+        local candidate
+        for _, obj in ipairs(stableCandidates) do
+            if obj ~= circle and (not candidate or obj.AbsoluteSize.X < candidate.AbsoluteSize.X) then
+                candidate = obj
+            end
+        end
+        if candidate then reference = candidate end
+        if reference and (not reference.Parent or not visible(reference)) then reference = nil end
+        local button = frame:FindFirstChild("TextButton")
+        if os.clock()-lastLog > 1 then
+            lastLog = os.clock()
+            print("[WZF][V6.2] active", "images",count,"ring",circle and circle.AbsoluteSize.X or "nil", "reference",reference and reference.AbsoluteSize.X or "nil", "button",button and button.Visible or "nil", "fired",fired)
+        end
+        if not circle or not reference or circle == reference then return end
+        local size = circle.AbsoluteSize.X
+        local referenceSize = reference.AbsoluteSize.X
+        if referenceSize <= 0 then return end
+        local ratio = size / referenceSize
+        if ratio > thresholdRatio + 0.22 then fired = false end
+        if not fired and ratio <= thresholdRatio and ratio >= thresholdRatio - 0.12 and os.clock()-lastClick > .5 then
+            local hit = button or frame
+            local p, z = hit.AbsolutePosition, hit.AbsoluteSize
+            local point = Vector2.new(p.X+z.X/2,p.Y+z.Y/2)
+            fired, lastClick = true, os.clock()
+            task.spawn(function()
+                local ok, method = click(point)
+                print("[WZF][V6.2] click attempt",ok,method,"size",size,"ratio",ratio,"reference",referenceSize,"x",point.X,"y",point.Y)
+            end)
+        end
+    end)
+    print("[WZF][V6.2] ready; experimental threshold",threshold)
+end
