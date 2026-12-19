@@ -10,7 +10,8 @@ if _G.ScriptRunning then
     return
 end
 _G.ScriptRunning = true -- prevent script from being loaded twice
-print("[WZF] NorthPole V5 MOUNT startup:", game.PlaceId, "job:", game.JobId)
+print("[WZF] NorthPole V6.3 startup:", game.PlaceId, "job:", game.JobId)
+print("[WZF][V6.3] build: 20261220-teleport-route; source: main/t")
 -- Read-only startup watchdog: leaves gameplay and settings unchanged.
 task.delay(15, function()
     if _G.ScriptRunning and _G.ScriptStep ~= "end" then
@@ -3490,7 +3491,7 @@ Toggles = Library.Toggles
 SetGlobal("creating window")
 local Window = Library:CreateWindow({
     Title = "World Zero",
-    Footer = "大哥，阿成，揚，99，有米，八八八，哲，洛克，June，宸宸 版本號:V1.2.0 2026/12/20",
+    Footer = "大哥，阿成，揚，99，有米，八八八，哲，洛克，June，宸宸 版本號:V1.2.1 2026/12/20",
     Icon = 17210785932,
     NotifySide = "Right",
     AutoShow = false,
@@ -7506,7 +7507,7 @@ Toggles.AutoScriptToggle:OnChanged(function(ChangedValue) -- inject script
         end
         if not SV.AlreadyQueued then
             if EF.Queue then
-                EF.Queue([[loadstring(game:HttpGet("https://raw.githubusercontent.com/k27432179/WorldZero-Fix/wzf-test/t"))()]])
+                EF.Queue([[loadstring(game:HttpGet("https://raw.githubusercontent.com/k27432179/WorldZero-Fix/main/t"))()]])
                 SV.AlreadyQueued = true
             end
         end
@@ -8228,7 +8229,8 @@ if IsDungeon then
                 warn("[WZF][V4] North Pole: unsupported-dungeon popup suppressed; special mechanics remain unsupported")
                 CurrentDungeon = {} -- only suppress modal; do not claim mechanics are supported
             else
-                SaveErrorToFile("DUNGEON UNSUPPORTED", "an update to the script is required for this dungeon to work", "if this is a new dungeon please wait until I can update the script")
+                warn("[WZF][V6.3][DUNGEON] unknown place=", tostring(game.PlaceId), "mappedDungeon=", tostring(ISV.CurrentDungeonID), "mission=", tostring(ISV.MissionId), "job=", tostring(game.JobId))
+                SaveErrorToFile("DUNGEON UNSUPPORTED", "unknown dungeon mapping; see console diagnostics", "PlaceId=" .. tostring(game.PlaceId) .. " DungeonID=" .. tostring(ISV.CurrentDungeonID) .. " MissionId=" .. tostring(ISV.MissionId))
                 return
             end
         end
