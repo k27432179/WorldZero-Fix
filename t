@@ -10,8 +10,8 @@ if _G.ScriptRunning then
     return
 end
 _G.ScriptRunning = true -- prevent script from being loaded twice
-print("[WZF] NorthPole V6.3 startup:", game.PlaceId, "job:", game.JobId)
-print("[WZF][V6.3] build: 20261220-teleport-route; source: main/t")
+print("[WZF] Winterfall V6.4.12 startup:", game.PlaceId, "job:", game.JobId)
+print("[WZF][V6.4.12] build: 20261220-winterfall-p1-second-ascent-test; local test only")
 -- Read-only startup watchdog: leaves gameplay and settings unchanged.
 task.delay(15, function()
     if _G.ScriptRunning and _G.ScriptStep ~= "end" then
@@ -596,7 +596,8 @@ local Locations = {
         ["10727165164"] = 33, -- 9-2
         ["14914700740"] = 41, -- 10-1
         ["14914855930"] = 42, -- 10-2
-        ["128961185668563"] = 53 -- heavenly raid
+        ["128961185668563"] = 53, -- heavenly raid
+        ["123014069037413"] = 58 -- Winterfall's Lair; normal dungeon route (Workspace MissionId)
     },
     EventDungeons = {
         ["93889085342251"] = 51, -- graffiti beach
@@ -647,6 +648,9 @@ end
 -- || FIND CURRENT DUNGEON AND DELETE TABLE ||
 if not (IsWorld or IsMainMenu) then
     ISV.CurrentDungeonID = Locations.EventDungeons[StringPlaceID] or Locations.Dungeons[StringPlaceID] or Locations.Towers[StringPlaceID] or nil
+end
+if StringPlaceID == "123014069037413" then
+    print("[WZF][WINTERFALL] generic route", "dungeon", IsDungeon, "event", tostring(IsEventDungeon), "mapped", tostring(ISV.CurrentDungeonID), "mission", tostring(Workspace:GetAttribute("MissionId")))
 end
 Locations = nil
 
@@ -3491,7 +3495,7 @@ Toggles = Library.Toggles
 SetGlobal("creating window")
 local Window = Library:CreateWindow({
     Title = "World Zero",
-    Footer = "大哥，阿成，揚，99，有米，八八八，哲，洛克，June，宸宸 版本號:V1.2.1 2026/12/20",
+    Footer = "大哥，阿成，揚，99，有米，八八八，哲，洛克，June，宸宸 版本號:V1.2.2 2026/12/20",
     Icon = 17210785932,
     NotifySide = "Right",
     AutoShow = false,
@@ -5738,6 +5742,557 @@ end
 function Perf.CancelTween()
     if Perf.Tween then Perf.Tween:Cancel() Perf.Tween = nil end
 end
+
+-- Winterfall P1: experimental reuse of the existing +200-stud airborne dodge.
+-- Match the actual frost warning, not an unknown boss attack name or health threshold.
+-- Never activate in another dungeon, or on the phase-two ice-wall warning.
+function Perf.WinterfallHealth(Character)
+    local Properties = Character and Character:FindFirstChild("HealthProperties", true)
+    local Value = Properties and Properties:FindFirstChild("Health", true)
+    if Value and (Value:IsA("NumberValue") or Value:IsA("IntValue")) then return Value.Value end
+    return nil
+end
+function Perf.WinterfallPrompt()
+    local Now = os.clock()
+    if Perf.WinterfallPoll and Now - Perf.WinterfallPoll < .20 then return Perf.WinterfallText end
+    Perf.WinterfallPoll, Perf.WinterfallText = Now, nil
+    local Needle = "the crystal is pulsing frost"
+    local Objective = ReplicatedStorage:FindFirstChild("ObjectiveMessage")
+    if Objective and Objective:IsA("StringValue")
+        and string.find(string.lower(Objective.Value), Needle, 1, true) then
+        Perf.WinterfallText = Objective.Value
+        return Perf.WinterfallText
+    end
+    local Gui = PlayerGui
+    if not Gui then return nil end
+    for _, Item in Gui:GetDescendants() do
+        if (Item:IsA("TextLabel") or Item:IsA("TextButton"))
+            and string.find(string.lower(Item.Text), Needle, 1, true) then
+            local Visible, Parent = true, Item
+            while Parent and Parent ~= Gui do
+                if (Parent:IsA("GuiObject") and not Parent.Visible)
+                    or (Parent:IsA("ScreenGui") and not Parent.Enabled) then
+                    Visible = false
+                    break
+                end
+                Parent = Parent.Parent
+            end
+            if Visible and Parent == Gui then
+                Perf.WinterfallText = Item.Text
+                break
+            end
+        end
+    end
+    return Perf.WinterfallText
+end
+function Perf.WinterfallStop(Reason)
+    local State = Perf.WinterfallState
+    if not State then return end
+    Perf.WinterfallState = nil
+    local HealthNow = Perf.WinterfallHealth(State.Character)
+    -- Restore only the character that actually started this test, never a respawn.
+    if not ScriptUnloaded and not KillSwitch and CombatCharacterReady()
+        and PlayerRoot == State.Root and PlayerCharacter == State.Character
+        and (HealthNow == nil or HealthNow > 0) and not IsMissionOver() then
+        local OK, Error = pcall(function()
+            State.Root.CFrame = State.ReturnCFrame
+            State.Root.AssemblyLinearVelocity = Vector3.zero
+            TeleportStandPart()
+        end)
+        if not OK then warn("[WZF][WF-P1] return failed:", tostring(Error)) end
+    end
+    TempStop, CanTarget = State.OldStop, State.OldTarget
+    if SV then
+        SV.DodgingAttack, SV.WZFWinterfallActive = State.OldDodge, nil
+        SV.WZFWinterfallStatus = Reason
+    end
+    print("[WZF][WF-P1] END", Reason, "hpBefore", tostring(State.StartHealth),
+        "hpNow", tostring(HealthNow), "seconds", math.floor((os.clock()-State.Started)*10)/10)
+end
+-- Transfer ownership of the already-airborne character from breath to frost.
+-- Do not call BreathStop here: it would return to the boss and unlock movement.
+function Perf.WinterfallPulseTakeover(Message)
+    local Breath = Perf.WinterfallBreathState
+    if not Message or not Breath or Perf.WinterfallState or Perf.WinterfallLatched then return false end
+    if not CombatCharacterReady() or PlayerRoot ~= Breath.Root or PlayerCharacter ~= Breath.Character then return false end
+    local HP = Perf.WinterfallHealth(Breath.Character)
+    if HP and HP <= 0 then return false end
+    -- Reproduce the successful original frost dodge displacement at the frost prompt,
+    -- instead of holding the same location reached earlier in the breath dodge.
+    local FrostStart = Breath.Root.CFrame
+    local FrostGoal = FrostStart + Vector3.new(0, 200, 0)
+    Perf.WinterfallBreathState = nil
+    Perf.WinterfallLatched, Perf.WinterfallMissing = true, nil
+    Perf.WinterfallState = {
+        Root = Breath.Root, Character = Breath.Character, ReturnCFrame = Breath.ReturnCFrame,
+        Goal = FrostGoal, Started = os.clock(), StartHealth = HP, LastHealth = HP,
+        OldStop = Breath.OldStop, OldTarget = Breath.OldTarget, OldDodge = Breath.OldDodge,
+    }
+    SV.DodgingAttack, SV.WZFWinterfallActive, SV.WZFWinterfallStatus = true, true, "airborne"
+    TempStop, CanTarget = true, false
+    Perf.CancelTween()
+    Breath.Root.CFrame = FrostGoal
+    Breath.Root.AssemblyLinearVelocity = Vector3.zero
+    TeleportStandPart()
+    print("[WZF][WF-P1] HANDOFF second ascent", Message, "hp", tostring(HP),
+        "startPosition", tostring(FrostStart.Position), "frostGoal", tostring(FrostGoal.Position))
+    pcall(function() Library:Notify("Winterfall: frost second ascent (+200Y)", 5) end)
+    return true
+end
+function Perf.WinterfallTick()
+    if StringPlaceID ~= "123014069037413" then return false end
+    local Now, State = os.clock(), Perf.WinterfallState
+    if not SV.Autofarm or not CombatCharacterReady() or SV.TransitionPending or IsMissionOver() then
+        Perf.WinterfallStop("character-or-farm-ended")
+        return false
+    end
+    local Message = Perf.WinterfallPrompt()
+    if Message then
+        Perf.WinterfallMissing = nil
+    else
+        Perf.WinterfallMissing = Perf.WinterfallMissing or Now
+        if not State and Now - Perf.WinterfallMissing > 1 then Perf.WinterfallLatched = false end
+    end
+    if State then
+        local HP = Perf.WinterfallHealth(State.Character)
+        if PlayerRoot ~= State.Root or PlayerCharacter ~= State.Character or (HP and HP <= 0) then
+            Perf.WinterfallStop("character-lost-or-dead")
+            return false
+        end
+        if HP ~= State.LastHealth then
+            print("[WZF][WF-P1] health", tostring(State.LastHealth), "->", tostring(HP),
+                "elapsed", math.floor((Now-State.Started)*10)/10,
+                "actualPosition", tostring(State.Root.Position), "goalPosition", tostring(State.Goal.Position))
+            State.LastHealth = HP
+        end
+        local Elapsed = Now - State.Started
+        if Elapsed >= 17 or (Elapsed >= 11.5 and Perf.WinterfallMissing and Now - Perf.WinterfallMissing >= 1) then
+            Perf.WinterfallStop(Elapsed >= 17 and "timeout" or "pulse-ended")
+            return false
+        end
+        State.Root.CFrame = State.Goal
+        State.Root.AssemblyLinearVelocity = Vector3.zero
+        TeleportStandPart()
+        return true
+    end
+    if Message and Perf.WinterfallBreathState and Perf.WinterfallPulseTakeover(Message) then return true end
+    if not Message or Perf.WinterfallLatched or SV.DodgingAttack or TempStop or HoldForRealTime or EventOverride then return false end
+    local Root = PlayerRoot
+    local HP = Perf.WinterfallHealth(PlayerCharacter)
+    if HP and HP <= 0 then return false end
+    Perf.WinterfallLatched = true
+    Perf.WinterfallState = {
+        Root = Root, Character = PlayerCharacter, ReturnCFrame = Root.CFrame,
+        Goal = Root.CFrame + Vector3.new(0, 200, 0), Started = Now,
+        StartHealth = HP, LastHealth = HP, OldStop = TempStop, OldTarget = CanTarget,
+        OldDodge = SV.DodgingAttack,
+    }
+    SV.DodgingAttack, SV.WZFWinterfallActive, SV.WZFWinterfallStatus = true, true, "airborne"
+    TempStop, CanTarget = true, false
+    Perf.CancelTween()
+    Root.CFrame = Perf.WinterfallState.Goal
+    Root.AssemblyLinearVelocity = Vector3.zero
+    TeleportStandPart()
+    print("[WZF][WF-P1] START", Message, "offsetY", 200, "hp", tostring(HP), "return", tostring(Perf.WinterfallState.ReturnCFrame.Position))
+    pcall(function() Library:Notify("Winterfall P1: frost dodge test (+200Y)", 5) end)
+    return true
+end
+
+-- Winterfall P2 test: reuse Winter Dungeon (3-3 / Mission 16)'s IceWall.Ring cover.
+-- Keep it separate from the original shield worker and from the verified P1 dodge.
+-- Timed entry experiment: start at the visible hide/cover instruction, or fall back
+-- to first detection of the verified IceWall.Ring when the exact warning is unavailable.
+function Perf.WinterfallP2IsWarning(Text)
+    if type(Text) ~= "string" then return false end
+    local T = string.lower(Text)
+    local Wall = string.find(T, "ice wall", 1, true) or string.find(T, "icewall", 1, true)
+        or string.find(T, "wall", 1, true)
+    local Hide = string.find(T, "behind", 1, true) or string.find(T, "hide", 1, true)
+        or string.find(T, "cover", 1, true) or string.find(T, "shelter", 1, true)
+    if Wall and Hide then return true end
+    if string.find(T, "take cover", 1, true) then return true end
+    local IceWall = string.find(Text, "冰牆", 1, true) or string.find(Text, "冰墙", 1, true)
+    return IceWall and (string.find(Text, "躲", 1, true) or string.find(Text, "後", 1, true)
+        or string.find(Text, "后", 1, true) or string.find(Text, "掩護", 1, true)
+        or string.find(Text, "掩护", 1, true)) ~= nil
+end
+function Perf.WinterfallP2ObserveWarning()
+    local Now = os.clock()
+    if Perf.WinterfallP2WarningPoll and Now < Perf.WinterfallP2WarningPoll then return end
+    Perf.WinterfallP2WarningPoll = Now + .20
+    local Message
+    local Objective = ReplicatedStorage:FindFirstChild("ObjectiveMessage")
+    if Objective and Objective:IsA("StringValue") and Perf.WinterfallP2IsWarning(Objective.Value) then
+        Message = Objective.Value
+    elseif PlayerGui then
+        for _, Item in PlayerGui:GetDescendants() do
+            if (Item:IsA("TextLabel") or Item:IsA("TextButton")) and Perf.WinterfallP2IsWarning(Item.Text) then
+                local Visible, Parent = true, Item
+                while Parent and Parent ~= PlayerGui do
+                    if (Parent:IsA("GuiObject") and not Parent.Visible)
+                        or (Parent:IsA("ScreenGui") and not Parent.Enabled) then
+                        Visible = false
+                        break
+                    end
+                    Parent = Parent.Parent
+                end
+                if Visible and Parent == PlayerGui then Message = Item.Text break end
+            end
+        end
+    end
+    if Message and not Perf.WinterfallP2WarningPresent then
+        Perf.WinterfallP2WarningAt = Now
+        print("[WZF][WF-P2] HIDE WARNING", Message, "entry delay", 3)
+        -- If the ring appeared first, the actual warning takes precedence until movement starts.
+        if Perf.WinterfallP2Pending then
+            Perf.WinterfallP2Pending.At = Now
+            Perf.WinterfallP2Pending.Source = "warning"
+        end
+    end
+    Perf.WinterfallP2WarningPresent = Message ~= nil
+end
+function Perf.WinterfallP2FindRing()
+    local Now = os.clock()
+    if Perf.WinterfallP2NextScan and Now < Perf.WinterfallP2NextScan then return nil end
+    Perf.WinterfallP2NextScan = Now + .25
+    local Objective = ReplicatedStorage:FindFirstChild("ObjectiveMessage")
+    if Objective and Objective:IsA("StringValue") and Objective.Value ~= Perf.WinterfallP2LastObjective then
+        Perf.WinterfallP2LastObjective = Objective.Value
+        print("[WZF][WF-P2] objective", Objective.Value)
+    end
+    local BestWall, BestRing, BestDistance = nil, nil, math.huge
+    Perf.WinterfallP2Ignored = Perf.WinterfallP2Ignored or {}
+    Perf.WinterfallP2Logged = Perf.WinterfallP2Logged or {}
+    for Ring in pairs(Perf.WinterfallP2Ignored) do
+        if not Ring:IsDescendantOf(Workspace) then Perf.WinterfallP2Ignored[Ring] = nil end
+    end
+    for _, Wall in Workspace:GetDescendants() do
+        local Name = string.lower(Wall.Name):gsub("[^a-z0-9]", "")
+        -- The known 3-3 object is IceWall. Also accept numbered instances / an IceWalls container.
+        if Name:match("^icewalls?%d*$") then
+            local Found = false
+            for _, Ring in Wall:GetDescendants() do
+                if Ring.Name == "Ring" and Ring:IsA("BasePart") and Ring:IsDescendantOf(Workspace) then
+                    Found = true
+                    if not Perf.WinterfallP2Ignored[Ring] and Ring.Size.X > 0 and Ring.Size.Z > 0 then
+                        local Distance = (PlayerRoot.Position - Ring.Position).Magnitude
+                        if Distance < BestDistance then
+                            BestWall, BestRing, BestDistance = Wall, Ring, Distance
+                        end
+                    end
+                end
+            end
+            if not Found and not Perf.WinterfallP2Logged[Wall] then
+                Perf.WinterfallP2Logged[Wall] = true
+                warn("[WZF][WF-P2] IceWall without Ring", Wall:GetFullName())
+                for _, Part in Wall:GetDescendants() do
+                    if Part:IsA("BasePart") then
+                        print("[WZF][WF-P2] wall part", Part.Name, tostring(Part.Position), tostring(Part.Size))
+                    end
+                end
+            end
+        end
+    end
+    return BestWall, BestRing
+end
+-- Prefer the actual Winterfall boss attack state, not the target cleared by CanTarget=false.
+function Perf.WinterfallP2AttackSource()
+    if not Mobs then return nil, nil end
+    local Best, BestMob, BestScore = nil, nil, -math.huge
+    for _, Mob in Mobs:GetChildren() do
+        local Props = Mob:FindFirstChild("MobProperties")
+        local Attack = Props and Props:FindFirstChild("CurrentAttack")
+        if Attack and Attack:IsA("StringValue") then
+            local Name = string.lower(Mob.Name)
+            local Score = 0
+            if Name:find("winterfall", 1, true) and not Name:find("baby", 1, true) then Score += 100 end
+            if Name:find("boss", 1, true) then Score += 50 end
+            if Mob == CurrentMob or Mob == TeleportMob then Score += 20 end
+            if Name:find("baby", 1, true) then Score -= 100 end
+            local Properties = Mob:FindFirstChild("HealthProperties")
+            local MaxHP = Properties and Properties:FindFirstChild("MaxHealth")
+            if MaxHP and (MaxHP:IsA("NumberValue") or MaxHP:IsA("IntValue")) then
+                Score += math.min(15, math.log10(math.max(1, MaxHP.Value)))
+            end
+            if Score > BestScore then Best, BestMob, BestScore = Attack, Mob, Score end
+        end
+    end
+    return Best, BestMob
+end
+function Perf.WinterfallP2Stop(Reason)
+    Perf.WinterfallP2Pending = nil
+    Perf.WinterfallP2WarningAt = nil
+    local State = Perf.WinterfallP2State
+    if not State then return end
+    Perf.WinterfallP2State = nil
+    if State.Root and State.Root.Parent and PlayerRoot == State.Root then
+        State.Root.CanCollide = State.OldCanCollide
+    end
+    TempStop, CanTarget = State.OldStop, State.OldTarget
+    if SV then
+        SV.DodgingAttack, SV.WZFWinterfallActive = State.OldDodge, nil
+        SV.WZFWinterfallP2Status = Reason
+    end
+    -- Stay at the last cover location. The normal mover will resume on its next tick.
+    -- Never return blindly to the previous position of a boss that may have moved.
+    print("[WZF][WF-P2] END", Reason, "hpBefore", tostring(State.HealthBefore),
+        "hpNow", tostring(Perf.WinterfallHealth(State.Character)),
+        "seconds", math.floor((os.clock()-State.Started)*10)/10)
+end
+function Perf.WinterfallP2Tick()
+    if StringPlaceID ~= "123014069037413" then return false end
+    local State = Perf.WinterfallP2State
+    if not SV.Autofarm or not CombatCharacterReady() or SV.TransitionPending or IsMissionOver() then
+        Perf.WinterfallP2Stop("character-or-farm-ended")
+        return false
+    end
+    -- Arm only after the original, user-verified first-phase worker has finished.
+    if not Perf.WinterfallP2Armed then
+        if SV.WZFWinterfallStatus ~= "pulse-ended" and SV.WZFWinterfallStatus ~= "timeout" then return false end
+        Perf.WinterfallP2Armed = true
+        print("[WZF][WF-P2] armed; waiting for IceWall.Ring")
+    end
+    if Perf.WinterfallState then return false end
+    Perf.WinterfallP2ObserveWarning()
+    if State then
+        local HP = Perf.WinterfallHealth(State.Character)
+        if PlayerRoot ~= State.Root or PlayerCharacter ~= State.Character or (HP and HP <= 0) then
+            Perf.WinterfallP2Stop("character-lost-or-dead")
+            return false
+        end
+        -- Read attack state without touching movement. This mirrors manually disabling following.
+        local Attack = State.AttackSource and State.AttackSource.Parent and State.AttackSource.Value or nil
+        if Attack ~= State.LastAttack then
+            print("[WZF][WF-P2] boss attack", tostring(State.LastAttack), "->", tostring(Attack))
+            State.LastAttack = Attack
+        end
+        if HP ~= State.LastHealth then
+            print("[WZF][WF-P2] standstill health", tostring(State.LastHealth), "->", tostring(HP), "position", tostring(State.Root.Position))
+            State.LastHealth = HP
+        end
+        if not State.Wall:IsDescendantOf(Workspace) or not State.Ring:IsDescendantOf(State.Wall) then
+            if not State.WallEndedAt then
+                State.WallEndedAt = os.clock()
+                State.EndAttack = Attack
+                SV.WZFWinterfallP2Status = "waiting-boss-skill-end"
+                print("[WZF][WF-P2] wall ended; stand still", "attack", tostring(State.EndAttack))
+            end
+            -- Wait for the skill that was still active at wall disappearance to finish.
+            -- No fixed two-second return delay; a watchdog prevents a stuck stale attack value.
+            if State.EndAttack == nil or State.EndAttack == "" or Attack == nil or Attack == ""
+                or Attack ~= State.EndAttack or os.clock()-State.WallEndedAt >= 10 then
+                local Reason = os.clock()-State.WallEndedAt >= 10 and "skill-wait-timeout"
+                    or (State.EndAttack and State.EndAttack ~= "" and "boss-skill-ended" or "icewall-ended-no-active-skill")
+                Perf.WinterfallP2Stop(Reason)
+                Perf.WinterfallP2NextScan = nil
+            end
+            return true
+        end
+        if State.WallEndedAt then
+            State.WallEndedAt, State.EndAttack = nil, nil
+            SV.WZFWinterfallP2Status = "icewall-standstill"
+        end
+        if os.clock() - State.Started >= 35 then
+            Perf.WinterfallP2Ignored[State.Ring] = true
+            Perf.WinterfallP2Stop("cover-timeout")
+            return true
+        end
+        -- After the one-time move, let the character stand naturally; no per-frame
+        -- position, velocity, or stand-part writes, exactly like stopping AutoProgress.
+        return true
+    end
+    if SV.DodgingAttack or TempStop or HoldForRealTime or EventOverride then return false end
+    local Now = os.clock()
+    local Pending = Perf.WinterfallP2Pending
+    if Pending and (Pending.Character ~= PlayerCharacter or not Pending.Wall:IsDescendantOf(Workspace)
+        or not Pending.Ring:IsDescendantOf(Pending.Wall)) then
+        Perf.WinterfallP2Pending = nil
+        Perf.WinterfallP2WarningAt = nil
+        Pending = nil
+    end
+    local Wall, Ring = Perf.WinterfallP2FindRing()
+    if Wall and Ring then
+        if not Pending then
+            local WarningAt = Perf.WinterfallP2WarningAt
+            local UseWarning = WarningAt and Now - WarningAt <= 10
+            Pending = {Wall = Wall, Ring = Ring, Character = PlayerCharacter,
+                At = UseWarning and WarningAt or Now, Source = UseWarning and "warning" or "ring"}
+            Perf.WinterfallP2Pending = Pending
+            print("[WZF][WF-P2] entry timer", Pending.Source, "3 seconds", "hp", tostring(Perf.WinterfallHealth(PlayerCharacter)))
+        else
+            -- Choose the nearest known Ring at entry time without restarting the timer.
+            Pending.Wall, Pending.Ring = Wall, Ring
+        end
+    end
+    if not Pending then return false end
+    -- Until the timer expires, leave the verified normal fight mover and attacks running.
+    if Now - Pending.At < 3 then return false end
+    Wall, Ring = Pending.Wall, Pending.Ring
+    if not Wall:IsDescendantOf(Workspace) or not Ring:IsDescendantOf(Wall) then
+        Perf.WinterfallP2Pending = nil
+        Perf.WinterfallP2WarningAt = nil
+        return false
+    end
+    local HP = Perf.WinterfallHealth(PlayerCharacter)
+    if HP and HP <= 0 then Perf.WinterfallP2Stop("character-lost-or-dead") return false end
+    local Root = PlayerRoot
+    print("[WZF][WF-P2] entry elapsed", math.floor((Now-Pending.At)*100)/100, "source", Pending.Source)
+    Perf.WinterfallP2Pending, Perf.WinterfallP2WarningAt = nil, nil
+    local AttackSource, Boss = Perf.WinterfallP2AttackSource()
+    Perf.WinterfallP2State = {
+        Wall = Wall, Ring = Ring, Root = Root, Character = PlayerCharacter, Started = os.clock(),
+        AttackSource = AttackSource, LastAttack = AttackSource and AttackSource.Value or nil,
+        OldCanCollide = Root.CanCollide,
+        HealthBefore = HP, LastHealth = HP, OldStop = TempStop, OldTarget = CanTarget, OldDodge = SV.DodgingAttack,
+    }
+    SV.DodgingAttack, SV.WZFWinterfallActive, SV.WZFWinterfallP2Status = true, true, "icewall-standstill"
+    TempStop, CanTarget = true, false
+    Perf.CancelTween()
+    Root.CFrame = CFrame.new(Ring.Position + Vector3.new(0, GetPlayerSize() + Ring.Size.Y / 2, 0))
+    Root.AssemblyLinearVelocity = Vector3.zero
+    TeleportStandPart()
+    -- AutoProgress toggle-off restores root collision. Mirror that without stopping the worker.
+    Root.CanCollide = true
+    print("[WZF][WF-P2] STANDSTILL START", Wall:GetFullName(), "ring", Ring:GetFullName(), "hp", tostring(HP),
+        "boss", Boss and Boss.Name or "unknown", "attack", AttackSource and AttackSource.Value or "unavailable")
+    pcall(function() Library:Notify("Winterfall P2: stand still; wait for boss skill end", 5) end)
+    return true
+end
+
+-- Supplemental first-boss breath test. Never use this during the icewall mechanic.
+-- The exact new boss attack identifier is not yet verified: only match explicit
+-- breath names and the old script's known DownwardIceFire identifier.
+function Perf.WinterfallBreathMatch(Attack)
+    if type(Attack) ~= "string" or Attack == "" then return false end
+    local Key = string.lower(Attack):gsub("[^a-z0-9]", "")
+    return Key:find("breath", 1, true) ~= nil or Key == "downwardicefire"
+end
+function Perf.WinterfallBreathStop(Reason)
+    local State = Perf.WinterfallBreathState
+    if not State then return end
+    Perf.WinterfallBreathState = nil
+    local HP = Perf.WinterfallHealth(State.Character)
+    if not ScriptUnloaded and not KillSwitch and CombatCharacterReady()
+        and PlayerRoot == State.Root and PlayerCharacter == State.Character
+        and (HP == nil or HP > 0) and not IsMissionOver() then
+        local OK, Error = pcall(function()
+            State.Root.CFrame = State.ReturnCFrame
+            State.Root.AssemblyLinearVelocity = Vector3.zero
+            TeleportStandPart()
+        end)
+        if not OK then warn("[WZF][WF-BREATH] return failed", tostring(Error)) end
+    end
+    TempStop, CanTarget = State.OldStop, State.OldTarget
+    if SV then SV.DodgingAttack, SV.WZFWinterfallActive = State.OldDodge, nil end
+    print("[WZF][WF-BREATH] END", Reason, State.Attack, "hpBefore", tostring(State.HealthBefore), "hpNow", tostring(HP))
+end
+function Perf.WinterfallBreathTick()
+    if StringPlaceID ~= "123014069037413" then return false end
+    local State, Now = Perf.WinterfallBreathState, os.clock()
+    if not SV.Autofarm or not CombatCharacterReady() or SV.TransitionPending or IsMissionOver() then
+        Perf.WinterfallBreathStop("character-or-farm-ended")
+        return false
+    end
+    -- The verified frost pulse and icewall workers always have priority.
+    if Perf.WinterfallP2Pending or Perf.WinterfallP2State or SV.WZFWinterfallP2Status
+        or (Perf.WinterfallP2Armed and Perf.WinterfallP2WarningPresent) then
+        Perf.WinterfallBreathClosed = true
+    end
+    if State and Perf.WinterfallP2Armed and not Perf.WinterfallBreathClosed then
+        -- Detect the first wall even if its warning text is unavailable; release air dodge immediately.
+        local Wall, Ring = Perf.WinterfallP2FindRing()
+        if Wall and Ring then
+            Perf.WinterfallBreathClosed = true
+            Perf.WinterfallP2NextScan = nil
+        end
+    end
+    local PulseMessage = Perf.WinterfallPrompt()
+    if State and PulseMessage and Perf.WinterfallPulseTakeover(PulseMessage) then return true end
+    if Perf.WinterfallBreathClosed or Perf.WinterfallState or PulseMessage then
+        Perf.WinterfallBreathStop("priority-mechanic")
+        return State ~= nil
+    end
+    if State then
+        local HP = Perf.WinterfallHealth(State.Character)
+        if PlayerRoot ~= State.Root or PlayerCharacter ~= State.Character or (HP and HP <= 0) then
+            Perf.WinterfallBreathStop("character-lost-or-dead")
+            return false
+        end
+        local Current = State.Source and State.Source.Parent and State.Source.Value or nil
+        if Current ~= State.Attack then State.EndAt = State.EndAt or (Now + .5) else State.EndAt = nil end
+        if HP ~= State.LastHealth then
+            print("[WZF][WF-BREATH] health", tostring(State.LastHealth), "->", tostring(HP))
+            State.LastHealth = HP
+        end
+        if State.PulseWaitUntil then
+            -- Breath ended before the first frost pulse: remain at the same high-altitude goal.
+            -- The normal P1 warning watcher transfers ownership as soon as frost begins.
+            if Now >= State.PulseWaitUntil then
+                Perf.WinterfallPoll = nil
+                local LatestPulse = Perf.WinterfallPrompt()
+                if LatestPulse and Perf.WinterfallPulseTakeover(LatestPulse) then return true end
+                -- The boss may still need damage to reach its threshold; avoid an endless pause.
+                Perf.WinterfallBreathStop("frost-not-triggered-within-15s")
+                return true
+            end
+        elseif (State.EndAt and Now >= State.EndAt) or Now-State.Started >= 8 then
+            -- Fresh warning read before making any decision; never land between the two attacks.
+            Perf.WinterfallPoll = nil
+            local LatestPulse = Perf.WinterfallPrompt()
+            if LatestPulse and Perf.WinterfallPulseTakeover(LatestPulse) then return true end
+            local PulseAlreadyDone = Perf.WinterfallP2Armed or SV.WZFWinterfallStatus == "pulse-ended"
+                or SV.WZFWinterfallStatus == "timeout"
+            if not PulseAlreadyDone then
+                State.PulseWaitUntil = Now + 15
+                print("[WZF][WF-BREATH] HOLD UNTIL FROST", "max wait", 15, "hp", tostring(HP), "position", tostring(State.Goal.Position))
+                pcall(function() Library:Notify("Winterfall P1: stay airborne until frost", 5) end)
+            else
+                -- A later breath after the first frost mechanic keeps the proven normal return.
+                Perf.WinterfallBreathStop(State.EndAt and "attack-ended" or "timeout")
+                return true
+            end
+        end
+        State.Root.CFrame = State.Goal
+        State.Root.AssemblyLinearVelocity = Vector3.zero
+        TeleportStandPart()
+        return true
+    end
+    if Perf.WinterfallBreathNextPoll and Now < Perf.WinterfallBreathNextPoll then return false end
+    Perf.WinterfallBreathNextPoll = Now + .10
+    local Source, Boss = Perf.WinterfallP2AttackSource()
+    if not Source or not Boss or not Source.Parent then return false end
+    local Name, Attack = string.lower(Boss.Name), Source.Value
+    if Name:find("baby", 1, true) then return false end
+    if not (Name:find("winterfall", 1, true) or Name:find("boss", 1, true)) and Boss ~= CurrentMob and Boss ~= TeleportMob then return false end
+    if Perf.WinterfallBreathBoss and Perf.WinterfallP2Armed and Perf.WinterfallBreathBoss ~= Boss then
+        Perf.WinterfallBreathClosed = true
+        return false
+    end
+    if Perf.WinterfallBreathLastName ~= Attack or Perf.WinterfallBreathLastSource ~= Source then
+        Perf.WinterfallBreathLastName, Perf.WinterfallBreathLastSource = Attack, Source
+        Perf.WinterfallBreathLatched = nil
+        if Attack ~= "" then print("[WZF][WF-BREATH] observed attack", Boss.Name, Attack) end
+    end
+    if not Perf.WinterfallBreathMatch(Attack) or Perf.WinterfallBreathLatched
+        or SV.DodgingAttack or TempStop or HoldForRealTime or EventOverride then return false end
+    local Root, HP = PlayerRoot, Perf.WinterfallHealth(PlayerCharacter)
+    if HP and HP <= 0 then return false end
+    Perf.WinterfallBreathBoss, Perf.WinterfallBreathLatched = Boss, true
+    Perf.WinterfallBreathState = {
+        Root = Root, Character = PlayerCharacter, Source = Source, Attack = Attack, Started = Now,
+        ReturnCFrame = Root.CFrame, Goal = Root.CFrame + Vector3.new(0, 200, 0),
+        HealthBefore = HP, LastHealth = HP, OldStop = TempStop, OldTarget = CanTarget, OldDodge = SV.DodgingAttack,
+    }
+    SV.DodgingAttack, SV.WZFWinterfallActive = true, true
+    TempStop, CanTarget = true, false
+    Perf.CancelTween()
+    Root.CFrame = Perf.WinterfallBreathState.Goal
+    Root.AssemblyLinearVelocity = Vector3.zero
+    TeleportStandPart()
+    print("[WZF][WF-BREATH] START", Boss.Name, Attack, "offsetY", 200, "hp", tostring(HP))
+    pcall(function() Library:Notify("Winterfall P1: breath dodge test", 4) end)
+    return true
+end
 SetGlobal("creating UI functions")
 
 if not SV.GeneralTab then
@@ -5912,7 +6467,7 @@ if IsDungeon then
                         if AttackCount == 1 then
                             task.spawn(function()
                                 repeat
-                                    if Perf.Alive("safe", Epoch) and CombatCharacterReady() and Perf.Target(CurrentMob) and not SV.HeavenCoverActive and not SV.TransitionPending then
+                                    if Perf.Alive("safe", Epoch) and CombatCharacterReady() and Perf.Target(CurrentMob) and not SV.HeavenCoverActive and not SV.TransitionPending and not SV.WZFWinterfallActive then
                                         pcall(Actions.UseSkill, Actions, Skill)
                                     end
                                     task.wait()
@@ -5921,7 +6476,7 @@ if IsDungeon then
                         else
                             task.spawn(function()
                                 repeat
-                                    if Perf.Alive("safe", Epoch) and CombatCharacterReady() and Perf.Target(CurrentMob) and not SV.HeavenCoverActive and not SV.TransitionPending then
+                                    if Perf.Alive("safe", Epoch) and CombatCharacterReady() and Perf.Target(CurrentMob) and not SV.HeavenCoverActive and not SV.TransitionPending and not SV.WZFWinterfallActive then
                                         pcall(Actions.UseSkill, Actions, Skill)
                                     end
                                     task.wait(.2)
@@ -5931,7 +6486,7 @@ if IsDungeon then
                         AttackCount = AttackCount + 1
                     end
                     while SV.SafeKillaura and Perf.Alive("safe", Epoch) do
-                        if CombatCharacterReady() and Actions:IsSheathed() then
+                        if CombatCharacterReady() and not SV.WZFWinterfallActive and Actions:IsSheathed() then
                             Actions:UseSkill("Sheath")
                         end
                         task.wait(1)
@@ -5948,11 +6503,13 @@ if IsDungeon then
             local Success, Result = pcall(function()
                 if ChangedValue then
                     while SV.SafeKillaura and Perf.Alive("safe", Epoch) do
-                        mouse1click(1, 1)
-                        keyclick(Enum.KeyCode.E)
-                        keyclick(Enum.KeyCode.R)
-                        keyclick(Enum.KeyCode.F)
-                        keyclick(Enum.KeyCode.X)
+                        if not SV.WZFWinterfallActive then
+                            mouse1click(1, 1)
+                            keyclick(Enum.KeyCode.E)
+                            keyclick(Enum.KeyCode.R)
+                            keyclick(Enum.KeyCode.F)
+                            keyclick(Enum.KeyCode.X)
+                        end
                         task.wait()
                     end
                 else
@@ -5976,6 +6533,9 @@ if IsDungeon then
         local Epoch = Perf.Begin("farm")
         Perf.CancelTween()
         ReleaseShield()
+        Perf.WinterfallStop("farm-toggle")
+        Perf.WinterfallP2Stop("farm-toggle")
+        Perf.WinterfallBreathStop("farm-toggle")
         SV.Autofarm = Enabled and true or nil
         print("[WZF][E1] farm:", Enabled, "epoch:", Epoch)
         if not Enabled then
@@ -5999,6 +6559,11 @@ if IsDungeon then
                 SV.WZFMoverState = "running"
                 while Perf.Alive("farm", Epoch) and SV.Autofarm do
                     SV.WZFMoverTick = os.clock()
+                    if Perf.WinterfallTick() or Perf.WinterfallP2Tick() or Perf.WinterfallBreathTick() then
+                        LastRoot, LastCollider, LastGoal = nil, nil, nil
+                        task.wait(.03)
+                        continue
+                    end
                     if not CombatCharacterReady() or SV.HeavenCoverActive or TempStop or HoldForRealTime or EventOverride then
                         Perf.CancelTween()
                         LastRoot, LastCollider, LastGoal = nil, nil, nil
@@ -6063,6 +6628,9 @@ if IsDungeon then
             end)
             if Perf.Epoch.farm == Epoch then
                 Perf.CancelTween()
+                Perf.WinterfallStop(OK and "worker-stopped" or "worker-error")
+                Perf.WinterfallP2Stop(OK and "worker-stopped" or "worker-error")
+                Perf.WinterfallBreathStop(OK and "worker-stopped" or "worker-error")
                 SV.WZFMoverState = OK and "stopped" or "error"
                 if not OK then warn("[WZF][E1] mover failed:", tostring(Error)) end
             end
@@ -6092,6 +6660,8 @@ if IsDungeon then
             end
         end)
         task.spawn(function()
+            -- Winterfall uses the dedicated P2 mover above to avoid two cover workers competing.
+            if StringPlaceID == "123014069037413" then return end
             if not table.find({16, 21, 38, 44, 52}, ISV.MissionId) and SV.PartyRaidID ~= 14 then return end
             local OK, Error = pcall(function()
                 while Perf.Alive("farm", Epoch) and SV.Autofarm do
@@ -6220,7 +6790,7 @@ if IsDungeon then
                         end
                         for _, Attack in PetSkill.Skills do
                             if not Perf.Alive("pet", Epoch) then break end
-                            if SV.HeavenCoverActive then continue end
+                            if SV.HeavenCoverActive or SV.WZFWinterfallActive then continue end
                             -- A previous skill may yield; refresh references for every attack.
                             local ActiveRoot = PlayerRoot
                             local Target = CurrentMob
@@ -6397,6 +6967,10 @@ if IsDungeon then
                     ["PrismSlam"] = {AttackLength = 3, Delay = 2, AttackName = "prism slam" }
                 }
                 while DodgeAttacks and not KillSwitch do
+                    if SV.WZFWinterfallActive then
+                        task.wait(.1)
+                        continue
+                    end
                     if CurrentMob then
                         local MobProperties = CurrentMob:FindFirstChild("MobProperties")
                         if MobProperties then
@@ -8215,6 +8789,7 @@ if IsDungeon then
                 }
             },
             ["53"] = {}, -- heavenly raid
+            ["58"] = {}, -- Winterfall's Lair: P1 airborne dodge + P2 3s entry, standstill, wait for skill end
             ["45"] = {}, -- kraken raid
             ["56"] = {
                 { "BackTeleporter" }, { "Teleporter", AutoTouch = true }, { "BossDoorTrigger" }, { "MinibossExit" }
