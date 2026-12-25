@@ -11,7 +11,7 @@ if _G.ScriptRunning then
 end
 _G.ScriptRunning = true -- prevent script from being loaded twice
 print("[WZF] Winterfall V6.4.12 startup:", game.PlaceId, "job:", game.JobId)
-print("[WZF][V6.4.12] build: 20261220-winterfall-p1-second-ascent-test; local test only")
+print("[WZF][V6.4.12] build: V1.2.8-20261225-recovery-test; based on V1.2.2")
 -- Read-only startup watchdog: leaves gameplay and settings unchanged.
 task.delay(15, function()
     if _G.ScriptRunning and _G.ScriptStep ~= "end" then
@@ -1604,7 +1604,7 @@ local function ReplayDungeonLoop(Mission, Difficulty)
     if not SV or ScriptUnloaded then
         return false
     end
-    if SV.TransitionPending then
+    if SV.TransitionPending or SV.TransitionUnconfirmed or SV.CreatingRejoinFile then
         warn("[WZF] Duplicate dungeon transition blocked. Pending:",
             tostring(SV.TransitionMission), tostring(SV.TransitionDifficulty),
             "new:", tostring(Mission), tostring(Difficulty))
@@ -1650,6 +1650,20 @@ local function ReplayDungeonLoop(Mission, Difficulty)
             and SV.WZFTransitionAttempt == Attempt and game.JobId == SourceJob
             and SV.TransitionMission == Mission and SV.TransitionDifficulty == Difficulty
     end
+    -- A stale local pending flag must not freeze the current client indefinitely.
+    -- Retain the unconfirmed flag to block new automatic requests: timeout is not proof of failure.
+    task.delay(30, function()
+        if not StillOwnsRequest() then return end
+        SV.TransitionUnconfirmed = true
+        SV.TransitionPending = false
+        warn("[WZF][V1.2.8][TRANSITION-TIMEOUT] local pending released; automatic retry remains blocked; mission:",
+            Mission, "started:", tostring(SV.WZFTeleportStarted), "job:", SourceJob)
+        if Library and not Library.Unloaded then
+            pcall(function()
+                Library:Notify("傳送等待逾時，已解除本地暫停；仍保留防重複傳送鎖。確認沒有傳送後，可手動重開。", 15)
+            end)
+        end
+    end)
     task.delay(3, function()
         if not StillOwnsRequest() then return end
         if SV.WZFTeleportStarted then
@@ -1705,16 +1719,20 @@ ConnectionTable["WZFTeleportInitFailed"] = TeleportService.TeleportInitFailed:Co
 end)
 SetGlobal("rejoin last dungeon")
 local function RejoinLastDungeon(DoRejoin, Reason)
+    if ScriptUnloaded or not SV then return false end
     if DoRejoin then
         warn("[WZF][H2b-REJOIN] source:", Reason or "unspecified", "cover:", tostring(SV.HeavenCoverActive), "cycle:", tostring(SV.HeavenCycleActive), "job:", game.JobId)
     end
     if DoRejoin and (SV.RestartSelecting or SV.TransitionPending or SV.TransitionUnconfirmed) then
-        warn("[WZF][D2] recovery-to-hub suppressed during unresolved transition; job:", game.JobId)
-        return
+        warn("[WZF][D2] recovery-to-hub suppressed during unresolved transition; job:", game.JobId,
+            "selecting:", tostring(SV.RestartSelecting), "pending:", tostring(SV.TransitionPending),
+            "unconfirmed:", tostring(SV.TransitionUnconfirmed), "kill:", tostring(KillSwitch))
+        return false
     end
     if SV.CreatingRejoinFile then
-        return
+        return false
     end
+    SV.CreatingRejoinFile = true
     local Success, Result = pcall(function()
         local RejoinFileName = "JDRS/" ..PlayerName.. "_Rejoin"
         if isfile(RejoinFileName) then
@@ -1738,11 +1756,13 @@ local function RejoinLastDungeon(DoRejoin, Reason)
                     elseif IsWorld and StringPlaceID == "4310463616" then
                         print("[WZF][REJOIN] recovery waypoint; requesting saved destination:",
                             tostring(RejoinDungeon), tostring(RejoinDifficulty), "job:", game.JobId)
-                        if ReplayDungeonLoop(RejoinDungeon, RejoinDifficulty) then
-                            KillSwitch = true
-                        else
+                        -- The outgoing replay owns the transition lock; do not terminate workers.
+                        SV.CreatingRejoinFile = false
+                        local Sent = ReplayDungeonLoop(RejoinDungeon, RejoinDifficulty)
+                        if not Sent then
                             warn("[WZF][REJOIN] request not sent; KillSwitch unchanged; mission:", tostring(RejoinDungeon))
                         end
+                        return Sent == true
                     else
                         print("[WZF][REJOIN] ticket discarded outside recovery waypoint; place:", game.PlaceId, "job:", game.JobId)
                     end
@@ -1758,36 +1778,59 @@ local function RejoinLastDungeon(DoRejoin, Reason)
             if IsTower then
                 Difficulty = nil
             end
-            DungeonData = {
+            local DungeonData = {
                 Dungeon = ISV.MissionId,
                 RejoinDifficulty = Difficulty,
                 DisconnectedTime = os.time()
             }
             writefile(RejoinFileName, HttpService:JSONEncode(DungeonData))
             TeleportService:Teleport(tonumber("4310463616"), LocalPlayer)
-            task.wait(5)
-            TeleportService:Teleport(tonumber(StringPlaceID), LocalPlayer)
+            return true
         end
     end)
-    if not Success then
-        SaveErrorToFile("REJOIN LAST DUNGEON", Result)
+    if ScriptUnloaded or not SV then return false end
+    if DoRejoin and Success and Result == true then
+        -- A submitted request is not proof of a successful teleport. Keep a bounded
+        -- recovery lock and do not issue another automatic teleport from this client.
+        local Owner = (SV.WZFRecoveryAttempt or 0) + 1
+        SV.WZFRecoveryAttempt = Owner
+        task.delay(30, function()
+            if ScriptUnloaded or not SV or not SV.CreatingRejoinFile or SV.WZFRecoveryAttempt ~= Owner then return end
+            SV.CreatingRejoinFile = false
+            SV.TransitionUnconfirmed = true
+            warn("[WZF][V1.2.8][REJOIN-TIMEOUT] no confirmed departure; manual intervention required; job:", game.JobId)
+        end)
+    else
+        SV.CreatingRejoinFile = false
     end
+    if not Success then
+        if DoRejoin then SV.TransitionUnconfirmed = true end
+        warn("[WZF][V1.2.8][REJOIN-ERROR]", tostring(Result))
+        pcall(SaveErrorToFile, "REJOIN LAST DUNGEON", Result)
+    end
+    return Success and Result == true
 end
 
 SetGlobal("wait for game crash")
 do
-    CoreGui:WaitForChild("RobloxPromptGui", math.huge):WaitForChild("promptOverlay", math.huge).ChildAdded:Once(function()
+    local PromptOverlay = CoreGui:WaitForChild("RobloxPromptGui", math.huge):WaitForChild("promptOverlay", math.huge)
+    ConnectionTable["WZFRejoinPrompt"] = PromptOverlay.ChildAdded:Connect(function(Child)
+        if ScriptUnloaded or not SV or SV.CreatingRejoinFile then return end
+        if Child.Name ~= "ErrorPrompt" then return end
+        local Now = os.clock()
+        if SV.WZFLastPromptAt and Now - SV.WZFLastPromptAt < 5 then return end
+        SV.WZFLastPromptAt = Now
         RejoinLastDungeon(true, "roblox-prompt-added")
     end)
 end
 
 SetGlobal("restart dungeon")
 local function RestartDungeon(RestartBypass)
-    if SV.RestartSelecting or SV.TransitionPending then return end
+    if SV.RestartSelecting or SV.TransitionPending or SV.TransitionUnconfirmed or SV.CreatingRejoinFile then return end
     SV.RestartSelecting = true
     local Success, Result = pcall(function()
-    if SV.TransitionPending then
-        return -- A destination has already been requested in this client.
+    if SV.TransitionPending or SV.TransitionUnconfirmed or SV.CreatingRejoinFile then
+        return -- A destination has already been requested or remains unconfirmed in this client.
     end
     if not (SV.ReplayMission or SV.DoingGuildDungeon or RestartBypass) then 
         return
@@ -3495,7 +3538,7 @@ Toggles = Library.Toggles
 SetGlobal("creating window")
 local Window = Library:CreateWindow({
     Title = "World Zero",
-    Footer = "大哥，阿成，揚，99，有米，八八八，哲，洛克，June，宸宸 版本號:V1.2.2 2026/12/20",
+    Footer = "大哥，阿成，揚，99，有米，八八八，哲，洛克，June，宸宸 版本號:V1.2.9 2026/12/25",
     Icon = 17210785932,
     NotifySide = "Right",
     AutoShow = false,
@@ -5626,7 +5669,11 @@ FirstTab:AddButton({
             DoubleClick = true,
             Func = function()
                 if IsDungeon then
-                    if SV.RestartSelecting then return end
+                    if SV.RestartSelecting or SV.CreatingRejoinFile then return end
+                    if SV.TransitionPending and SV.WZFTeleportStarted then
+                        warn("[WZF][V1.2.8] teleport is in progress; manual retry blocked")
+                        return
+                    end
                     if SV.TransitionPending or SV.TransitionUnconfirmed then
                         warn("[WZF][D2] user requested manual retry; previous request may still complete; job:", game.JobId)
                         SV.TransitionPending = false
@@ -6890,7 +6937,7 @@ if IsDungeon then
                 RejoinLastDungeon(false)
                 local CombatTimer = 0
                 repeat
-                    if SV.HeavenCoverActive or not CombatCharacterReady() or SV.RestartSelecting or SV.TransitionPending or SV.TransitionUnconfirmed
+                    if SV.HeavenCoverActive or not CombatCharacterReady() or SV.RestartSelecting or SV.TransitionPending or SV.TransitionUnconfirmed or SV.CreatingRejoinFile
                         or IsMissionOver() or TempStop or SV.DodgingAttack
                         or not (SV.Autofarm or SV.Killaura or SV.SafeKillaura) then
                         CombatTimer = 0
@@ -6912,22 +6959,22 @@ if IsDungeon then
                             end
                         end
                         if CombatCharacterReady() and PlayerCharacter == Character and CombatTimer >= StuckDelay
-                            and not (SV.HeavenCoverActive or SV.RestartSelecting or SV.TransitionPending or SV.TransitionUnconfirmed
+                            and not (SV.HeavenCoverActive or SV.RestartSelecting or SV.TransitionPending or SV.TransitionUnconfirmed or SV.CreatingRejoinFile
                                 or IsMissionOver() or TempStop or SV.DodgingAttack)
                             and (SV.Autofarm or SV.Killaura or SV.SafeKillaura) then
                             task.wait(2)
                             if ScriptUnloaded or KillSwitch or TimeActivated ~= RestartChanged or not CheckForRejoin then break end
-                            if SV.HeavenCoverActive or SV.TransitionPending or SV.RestartSelecting
+                            if SV.HeavenCoverActive or SV.TransitionPending or SV.TransitionUnconfirmed
+                                or SV.RestartSelecting or SV.CreatingRejoinFile or TempStop or SV.DodgingAttack
                                 or IsMissionOver() or not CombatCharacterReady() or PlayerCharacter ~= Character then
                                 CombatTimer = 0
                                 continue
                             end
                             warn("[WZF][H2b] stuck threshold reached:", CombatTimer, "job:", game.JobId)
-                            KillSwitch = true
-                            task.spawn(function()
-                                RejoinLastDungeon(true, "stuck-timer")
-                            end)
-                            break
+                            -- Do not stop workers before knowing whether recovery was accepted.
+                            -- The recovery/transition flags prevent duplicate requests.
+                            CombatTimer = 0
+                            RejoinLastDungeon(true, "stuck-timer")
                         end
                     end
                     task.wait(.1)
@@ -8080,14 +8127,48 @@ Toggles.AutoScriptToggle:OnChanged(function(ChangedValue) -- inject script
             writefile(FileName, "")
         end
         if not SV.AlreadyQueued then
-            if EF.Queue then
-                EF.Queue([[loadstring(game:HttpGet("https://raw.githubusercontent.com/k27432179/WorldZero-Fix/main/t"))()]])
-                SV.AlreadyQueued = true
+            if type(EF.Queue) == "function" then
+                local QueueOK, QueueError = pcall(EF.Queue, [[
+local url = "https://raw.githubusercontent.com/k27432179/WorldZero-Fix/main/t"
+if type(loadstring) ~= "function" then
+    warn("[WZF][AUTOLOAD-ERROR] loadstring unavailable")
+    return
+end
+local ok, source = pcall(function() return game:HttpGet(url) end)
+if not ok or type(source) ~= "string" or source == "" then
+    warn("[WZF][AUTOLOAD-ERROR] download:", tostring(source))
+    return
+end
+local compiled, chunk, compileError = pcall(loadstring, source)
+if not compiled or type(chunk) ~= "function" then
+    warn("[WZF][AUTOLOAD-ERROR] compile:", tostring(compiled and compileError or chunk))
+    return
+end
+local ran, runtimeError = pcall(chunk)
+if not ran then
+    warn("[WZF][AUTOLOAD-ERROR] runtime:", tostring(runtimeError))
+end
+]])
+                if QueueOK and QueueError ~= false then
+                    SV.AlreadyQueued = true
+                else
+                    warn("[WZF][AUTOLOAD-ERROR] queue:", tostring(QueueError))
+                end
+            else
+                warn("[WZF][AUTOLOAD-ERROR] queue API unavailable")
             end
         end
     else
-        EF.ClearQueue()
-        SV.AlreadyQueued = false
+        if type(EF.ClearQueue) == "function" then
+            local ClearOK, ClearError = pcall(EF.ClearQueue)
+            if ClearOK and ClearError ~= false then
+                SV.AlreadyQueued = false
+            else
+                warn("[WZF][AUTOLOAD-ERROR] clear queue:", tostring(ClearError))
+            end
+        else
+            warn("[WZF][AUTOLOAD-ERROR] clear queue API unavailable")
+        end
     end
 end)
 end -- for unloaded config tab
@@ -9154,7 +9235,9 @@ task.spawn(function()
             "tempStop", tostring(TempStop), "hold", tostring(HoldForRealTime), "event", tostring(EventOverride),
             "canTarget", tostring(CanTarget), "cachedMobs", Count, "folderMobs", Mobs and #Mobs:GetChildren() or -1,
             "target", tostring(TeleportMob), "mission", tostring(ISV and ISV.MissionId),
-            "transition", tostring(SV.TransitionPending), "mountState", tostring(SV.WZFMountState))
+            "transition", tostring(SV.TransitionPending), "unconfirmed", tostring(SV.TransitionUnconfirmed),
+            "rejoin", tostring(SV.CreatingRejoinFile), "selecting", tostring(SV.RestartSelecting),
+            "mountState", tostring(SV.WZFMountState))
     end
 end)
 SetGlobal("loading configs")
