@@ -3538,7 +3538,7 @@ Toggles = Library.Toggles
 SetGlobal("creating window")
 local Window = Library:CreateWindow({
     Title = "World Zero",
-    Footer = "大哥，阿成，揚，99，有米，八八八，哲，洛克，June，宸宸 版本號:V1.2.9 2026/12/25",
+    Footer = "大哥，阿成，揚，99，有米，八八八，哲，洛克，June，宸宸 版本號:V1.2.3 2026/12/25",
     Icon = 17210785932,
     NotifySide = "Right",
     AutoShow = false,
